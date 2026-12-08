@@ -282,6 +282,9 @@ std::optional<Options> parse_options(std::span<const std::string_view> args, std
         } else if (key == "--period-ms") {
             if (!parse_u64(value, number) || number < 500 || number > 60000) return fail("period must be 500..60000 ms");
             result.period_ms = static_cast<std::uint32_t>(number);
+        } else if (key == "--initial-baseline-ms") {
+            if (!parse_u64(value, number) || (number != 0 && (number < 100 || number > 500))) return fail("initial baseline must be 0 or 100..500 ms");
+            result.initial_baseline_ms = static_cast<std::uint32_t>(number);
         } else if (key == "--metrics") {
             while (!value.empty()) {
                 const auto end = value.find(',');
@@ -503,14 +506,24 @@ std::uint32_t TerminalReadPlan::needed(std::uint64_t mono)const{
     return mask & ~attempted_;
 }
 bool TerminalReadPlan::pending()const{return needed(UINT64_MAX)!=0;}
-SamplingSchedule::SamplingSchedule(std::uint32_t selected, std::uint32_t period, std::uint64_t start)
+SamplingSchedule::SamplingSchedule(std::uint32_t selected, std::uint32_t period, std::uint64_t start, std::uint32_t initial_baseline_ms)
     : selected_(selected), base_period_ns_(static_cast<std::uint64_t>(period)*1'000'000ULL),
+      initial_baseline_ns_(static_cast<std::uint64_t>(initial_baseline_ms)*1'000'000ULL),
       next_base_(start), next_battery_(start), next_pss_(start), next_battery_projection_(start) {}
 std::uint32_t SamplingSchedule::take_due(std::uint64_t now) {
     std::uint32_t due{};
     const auto base=selected_ & ~(battery|thermal|app_pss);
+    const auto diff_mask=selected_ & (app_cpu|system_cpu|system_network);
     auto advance=[now](uint64_t& next,uint64_t period){next=(now-next>=period?now:next)+period;};
-    if(base && now>=next_base_){due|=base;advance(next_base_,base_period_ns_);}
+    if(base && now>=next_base_){
+        due|=base;
+        if(!initial_baseline_scheduled_){
+            initial_baseline_scheduled_=true;
+            if(initial_baseline_ns_ && initial_baseline_ns_<base_period_ns_ && diff_mask)next_initial_diff_=now+initial_baseline_ns_;
+        }
+        advance(next_base_,base_period_ns_);
+    }
+    if(next_initial_diff_ && now>=next_initial_diff_){due|=diff_mask;next_initial_diff_=0;}
     // When electrical data is selected, basic battery fields are a five-second
     // projection of the next electrical observation, never an extra read.
     if((due&battery_power)&&(selected_&battery)&&now>=next_battery_projection_){due|=battery;advance(next_battery_projection_,5'000'000'000ULL);}
@@ -522,6 +535,7 @@ std::uint32_t SamplingSchedule::take_due(std::uint64_t now) {
 std::uint64_t SamplingSchedule::next_deadline() const {
     auto next=UINT64_MAX;
     if(selected_ & ~(battery|thermal|app_pss))next=std::min(next,next_base_);
+    if(next_initial_diff_)next=std::min(next,next_initial_diff_);
     if((selected_&thermal)||((selected_&battery)&&!(selected_&battery_power)))next=std::min(next,next_battery_);
     if(selected_ & app_pss)next=std::min(next,next_pss_);
     return next;

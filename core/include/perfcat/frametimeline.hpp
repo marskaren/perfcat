@@ -29,7 +29,7 @@ public:
 class FrameTimelineStream {
  struct Impl;std::unique_ptr<Impl>impl_;
 public:
- FrameTimelineStream(Adb adb,json target,std::string deployment);
+ FrameTimelineStream(Adb adb,json target,std::string deployment,uint16_t server_port=0);
  ~FrameTimelineStream();
  void pump();
  void annotate(json& raw);

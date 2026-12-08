@@ -2,6 +2,8 @@ void Coordinator::sample(json raw,uint64_t received) {
  if((stop_barrier_&&!draining_)||rebinding_||(lifecycle_!="starting"&&lifecycle_!="recording"&&!draining_)||helper_hello_.is_null())return;
  auto now=received;
  check_deadlines(host_now_ns());if(stop_barrier_&&!draining_)return;
+ // Admit late-arriving metrics within an already-promoted helper group BEFORE selected_ filtering.
+ admit_pending_resource_metrics(raw,now);if(stop_barrier_&&!draining_)return;
  const auto& fields=raw.at("fields");
  if(raw.value("clock_discontinuity",false)){previous_.reset();previous_network_=nullptr;previous_network_ns_=0;if(power_live_)power_live_->reset();}
  auto source_tag=[&](const std::string&id){return id=="app_cpu"||id=="app_cpu_normalized"?"1":id=="system_cpu"?"2":id=="app_rss"?"3":id=="battery"?battery_context_tag(fields):power_metric(id)?"14":id=="thermal"?"15":id=="cpu_frequency"?"9":id=="system_network"?"10":id=="app_pss"?"11":"";};
@@ -74,13 +76,15 @@ void Coordinator::sample(json raw,uint64_t received) {
   else if(it.value().value("health","")!="valid"&&it.value().value("health","")!="not_applicable")ready_metrics_.erase(it.key());
  }
  auto source_lower=number(raw,"source_host_lower_ns",now),source_upper=number(raw,"source_host_upper_ns",now);
- raw["capture_phase"]=stop_barrier_?"stop_drain":first_committed_?"measurement":"preparation";
+ const bool pre_barrier=first_committed_&&start_actual_&&source_upper<start_actual_;
+ raw["capture_phase"]=stop_barrier_?"stop_drain":(first_committed_&&!pre_barrier)?"measurement":"preparation";
  if(stop_barrier_)raw["stop_cutoff_host_ns"]=dec(stop_at_);
  json row={{"sequence",dec(++sequence_)},{"device_timestamp_ns",raw["boot_ns"]},{"host_timestamp_ns",dec(source_lower+(source_upper-source_lower)/2)},{"host_received_ns",dec(now)},
    {"interval_start_host_ns",dec(interval_start)},{"interval_end_host_ns",dec(source_lower)},{"metrics",values},{"raw",raw},{"source","android_helper_v2"}};
- session_["sample_count"]=sequence_;session_["last_sample_host_ns"]=dec(now);session_["last_sample_source_upper_ns"]=dec(source_upper);if(cpu_report)session_["last_cpu_source_upper_ns"]=dec(source_upper);for(auto it=values.begin();it!=values.end();++it)metrics_[it.key()]=it.value();
+ session_["sample_count"]=sequence_;session_["last_sample_host_ns"]=dec(now);session_["last_sample_source_upper_ns"]=dec(source_upper);if(cpu_report)session_["last_cpu_source_upper_ns"]=dec(source_upper);if(!first_committed_||raw.value("capture_phase","")!="preparation")for(auto it=values.begin();it!=values.end();++it)metrics_[it.key()]=it.value();
  const auto committed_lifecycle=lifecycle_;session_["integrity"]=integrity_;
  try{storage_.append(row,nullptr,&session_);}catch(const std::exception&e){storage_failed(e,now);return;}
+ refresh_capabilities_from_batch(values,now,false);
  if(observed||(lifecycle_=="starting"&&startup_ready())){
   for(auto it=values.begin();it!=values.end();++it)if(it.value().value("health","")=="valid")ready_metrics_.insert(it.key());
   last_observation_=now;last_valid_until_=health_.boundary();

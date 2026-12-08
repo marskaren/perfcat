@@ -26,24 +26,35 @@ void Coordinator::launch_collectors(bool recovering){
  if(stop_barrier_)return;
  std::map<std::string,std::set<std::string>>groups;for(auto&id:selected_)groups[source_group(id)].insert(id);
  const auto sid=session_.at("id").get<std::string>();
- for(auto&[name,ids]:groups){
-  if(name=="frame"?bool(frames_):resources_.contains(name))continue;
-  if(!recovering&&session_.value("source_status",json::object()).value(name,json::object()).value("state","")=="failed")continue;
-  if(session_.value("source_status",json::object()).value(name,json::object()).value("startup_terminal",false))continue;
-  const auto attempt=++source_attempts_[name];auto deployment=sid+"_g"+dec(generation_)+"_"+name+"_a"+dec(attempt);
-  auto task=start_task_?start_task_->child(name,recovering?0:number(start_operation_,"deadline_host_ns")):std::make_shared<CollectionTask>();task->source=name;
-  auto callback=[this,sid,g=generation_,name,attempt](std::string kind,json data){data["_source"]=name;data["_attempt"]=dec(attempt);enqueue(sid,std::move(kind),g,std::move(data));};
-  auto key=name+"_a"+dec(attempt);cleanup_deployments_[dec(generation_)+"/"+key]=deployment;cleanup_result(key,generation_,"pending");
+ for(auto&[group,ids]:groups){
+  if(group=="frame"?bool(frames_):resources_.contains(group))continue;
+  if(!recovering&&start_operation_.is_object()&&promoted_prep_owners_.contains("start_prep/"+start_operation_.value("start_operation_id","")+"/"+group))continue;
+  if(!recovering&&session_.value("source_status",json::object()).value(group,json::object()).value("state","")=="failed")continue;
+  if(session_.value("source_status",json::object()).value(group,json::object()).value("startup_terminal",false))continue;
+  const auto attempt=++source_attempts_[group];auto deployment=sid+"_g"+dec(generation_)+"_"+group+"_a"+dec(attempt);
+  const bool expect_ft=(group=="frame"&&(selected_.contains("system_jank")||pending_system_jank()));
+  // Persist formal/retried deployment ownership BEFORE remote work so cross-restart recovery can clean up every attempt.
+  if(start_operation_.is_object()&&session_.value("start_operation_id","")==start_operation_.value("start_operation_id","")){
+   try{record_operation_deployment(group,attempt,deployment,expect_ft,ids,host_now_ns());}
+   catch(const std::exception&e){storage_failed(e,host_now_ns());return;}
+  }
+  auto task=start_task_?start_task_->child(group,recovering?0:number(start_operation_,"deadline_host_ns")):new_task(group);
+  auto callback=[this,sid,g=generation_,group,attempt](std::string kind,json data){data["_source"]=group;data["_attempt"]=dec(attempt);enqueue(sid,std::move(kind),g,std::move(data));};
+  auto key=group+"_a"+dec(attempt);cleanup_deployments_[dec(generation_)+"/"+key]=deployment;cleanup_expect_ft_[dec(generation_)+"/"+key]=expect_ft;cleanup_result(key,generation_,"pending");
   health_.reset_sources(ids,host_now_ns());
-  if(name=="frame"){
+  if(group=="frame"){
    pending_classifications_.clear();frame_attempt_=attempt;frame_task_=task;frame_ready_=false;last_frame_ns_=0;frame_segment_++;tool_jank_.reset();
-   frames_=std::make_unique<FrameRun>(adb_.scoped(task),helper_path_,target_,generation_,deployment,callback,selected_.contains("system_jank"));
+   const bool early_prep=(!recovering&&lifecycle_=="starting"&&attempt==1);
+   frames_=std::make_unique<FrameRun>(adb_.scoped(task),helper_path_,target_,generation_,deployment,callback,expect_ft,early_prep);
+   if(first_committed_&&frames_)frames_->notify_measurement_started(start_actual_);
   }else{
-   if(name=="helper"){previous_.reset();previous_network_=nullptr;previous_network_ns_=0;}
-   if(name=="battery"&&power_live_)power_live_->reset();
+   if(group=="helper"){previous_.reset();previous_network_=nullptr;previous_network_ns_=0;}
+   if(group=="battery"&&power_live_)power_live_->reset();
+   const bool has_diff=(group=="helper")&&(ids.contains("app_cpu")||ids.contains("app_cpu_normalized")||ids.contains("system_cpu")||ids.contains("system_network"));
+   const unsigned initial_baseline_ms=(!recovering&&lifecycle_=="starting"&&attempt==1&&has_diff)?150U:0U;
    ResourceRun source;source.metrics=ids;source.task=task;source.deployment=deployment;source.attempt=attempt;
-   source.run=std::make_unique<HelperRun>(adb_.scoped(task),helper_path_,target_,deployment,std::vector<std::string>(ids.begin(),ids.end()),callback,false,session_.value("sample_period_ms",1000));
-   resources_.emplace(name,std::move(source));
+   source.run=std::make_unique<HelperRun>(adb_.scoped(task),helper_path_,target_,deployment,std::vector<std::string>(ids.begin(),ids.end()),callback,false,session_.value("sample_period_ms",1000),initial_baseline_ms);
+   resources_.emplace(group,std::move(source));
   }
  }
 }
@@ -51,18 +62,13 @@ static void set_classification_stats(json&metric,uint64_t jank_count,uint64_t ja
   metric["jank_count"]=jank_classified?json(jank_count):json(nullptr);metric["jank_ratio"]=jank_classified?json(100.0*jank_count/jank_classified):json(nullptr);metric["classification_coverage"]=jank_population?json(100.0*jank_classified/jank_population):json(nullptr);
   metric["details"]=json::array({{{"label","本窗口系统 Jank"},{"value",metric["jank_count"]},{"unit","次"}},{{"label","系统 Jank 占比"},{"value",metric["jank_ratio"]},{"unit","%"}},{{"label","分类覆盖率"},{"value",metric["classification_coverage"]},{"unit","%"}}});
 }
-// Revisions identify the original committed batch, never infer ownership from a timestamp alone.
-void Coordinator::frame_classification(const json&revision,uint64_t now){
- const auto batch=number(revision,"classification_batch");
- auto found=pending_classifications_.find(batch);
- if(found==pending_classifications_.end()||rebinding_||!selected_.contains("system_jank"))return;
- auto pending=std::move(found->second);pending_classifications_.erase(found);
+void Coordinator::commit_frame_classification(PendingClassification pending,const json&revision,uint64_t now){
  json annotations=json::object();
  uint64_t count=0,known=0;
  for(const auto&time:pending.timestamps){
   auto evidence=revision.at("jank_annotations").value(time,json{{"jank",nullptr},{"reason","未取得系统分类"}});
   evidence["population_valid"]=true;evidence["classification_sequence"]=dec(sequence_+1);
-  if(evidence["jank"].is_boolean()){++known;count+=evidence["jank"].get<bool>();}
+  if(evidence["jank"].is_boolean()){++known;count+=evidence["jank"].get<bool>();if(session_classified_jank_timestamps_.size()<2)session_classified_jank_timestamps_.insert(time);}
   annotations[time]=std::move(evidence);
  }
  json metric={{"value",known?json(count):json(nullptr)},{"unit","次"},{"source",frametimeline_source},{"health",known?"valid":"waiting"},{"reason",known?"":"等待与呈现帧唯一关联的系统分类"},{"observation_host_lower_ns",dec(pending.observed)},{"device_timestamp_ns",dec(pending.device)},{"aggregation_weight",known}};
@@ -70,16 +76,50 @@ void Coordinator::frame_classification(const json&revision,uint64_t now){
  json values={{"system_jank",metric}};
  const bool current=pending.segment==frame_segment_&&!suspended_;
  if(current)health_.observe(values,now,sequence_+1,generation_,host_now_ns(),waiting_since_);
- json raw={{"classified_frame_sequence",dec(pending.sequence)},{"jank_annotations",std::move(annotations)},{"classification_wait_status",revision.value("classification_wait_status","")},{"frametimeline_diagnostics",revision.value("frametimeline_diagnostics",json::object())}};
+ json raw={{"classified_frame_sequence",dec(pending.sequence)},{"capture_phase",pending.capture_phase},{"jank_annotations",std::move(annotations)},{"classification_wait_status",revision.value("classification_wait_status","")},{"frametimeline_diagnostics",revision.value("frametimeline_diagnostics",json::object())}};
  json row={{"sequence",dec(++sequence_)},{"host_timestamp_ns",dec(now)},{"device_timestamp_ns",dec(pending.device)},{"metrics",values},{"raw",std::move(raw)},{"source",frametimeline_source}};
  session_["sample_count"]=sequence_;
  const auto committed_lifecycle=lifecycle_;session_["integrity"]=integrity_;
  try{storage_.append(row,nullptr,&session_);}catch(const std::exception&e){storage_failed(e,now);return;}
  if(current){
-  metrics_["system_jank"]=values["system_jank"];
-  if(known){ready_metrics_.insert("system_jank");frame_ready_=true;last_observation_=now;last_valid_until_=health_.boundary();begin_measurement(now);source_recovered("frame",now);}
+  if(!first_committed_||pending.capture_phase!="preparation")metrics_["system_jank"]=values["system_jank"];
+  refresh_capabilities_from_batch(values,now,false);
+  if(known){
+   if(session_classified_jank_timestamps_.size()>=2){ready_metrics_.insert("system_jank");frame_ready_=true;}
+   last_observation_=now;last_valid_until_=health_.boundary();begin_measurement(now);source_recovered("frame",now);
+  }
  }
  if(committed_lifecycle==lifecycle_||persist_session(now))emit();
+}
+// Revisions identify the original committed batch, never infer ownership from a timestamp alone.
+void Coordinator::frame_classification(const json&revision,uint64_t now){
+ const auto batch=number(revision,"classification_batch");
+ auto found=pending_classifications_.find(batch);
+ const bool checking_sj=pending_system_jank();
+ if(found==pending_classifications_.end()||rebinding_||(!selected_.contains("system_jank")&&!checking_sj))return;
+ auto pending=std::move(found->second);pending_classifications_.erase(found);
+ if(checking_sj){
+  const uint64_t deadline=number(start_operation_,"deadline_host_ns",UINT64_MAX);
+  if(now>=deadline){resolve_pending_system_jank_unavailable("来源未在本次启动预算内就绪",true,now);return;}
+  for(const auto&time:pending.timestamps){
+   auto evidence=revision.at("jank_annotations").value(time,json::object());
+   if(evidence.is_object()&&evidence.value("jank",json(nullptr)).is_boolean()&&pending_system_jank_timestamps_.size()<2)pending_system_jank_timestamps_.insert(time);
+  }
+  if(deferred_system_jank_.size()>=prep_max_events_per_source){deferred_system_jank_.pop_front();integrity_="with_gaps";}
+  deferred_system_jank_.push_back({std::move(pending),revision,now});
+  if(pending_system_jank_timestamps_.size()<2)return;
+  admit_pending_system_jank(now);
+  if(stop_barrier_||!selected_.contains("system_jank")){deferred_system_jank_.clear();return;}
+  auto queued=std::move(deferred_system_jank_);deferred_system_jank_.clear();
+  struct ReplayFloorScope{uint64_t&floor;uint64_t prev;ReplayFloorScope(uint64_t&f,uint64_t v):floor(f),prev(f){floor=std::max(floor,v);}~ReplayFloorScope(){floor=prev;}};
+  ReplayFloorScope replay_scope(replay_barrier_floor_ns_,std::max(now,host_now_ns()));
+  for(auto&item:queued){
+   if(stop_barrier_||session_.is_null())break;
+   commit_frame_classification(std::move(item.pending),item.revision,item.received_ns);
+  }
+  return;
+ }
+ commit_frame_classification(std::move(pending),revision,now);
 }
 void Coordinator::frame_sample(json raw,uint64_t now){
  if((stop_barrier_&&!draining_)||rebinding_||(lifecycle_!="starting"&&lifecycle_!="recording"&&!draining_))return;
@@ -111,6 +151,26 @@ void Coordinator::frame_sample(json raw,uint64_t now){
  raw["condition_evidence"]["update_expectation"]=expectation;
  std::optional<double>budget;if(target_fps.is_number()&&target_fps.get<double>()>0&&expectation!="on_demand")budget=target_fps.get<double>();
  bool complete=!gap&&!raw["window"].is_null();
+ json inline_deferred_annotations;
+ bool inline_admitted_now=false;
+ if(complete&&pending_system_jank()&&!raw.contains("classification_batch")&&raw.contains("jank_annotations")&&raw["jank_annotations"].is_object()){
+  const uint64_t deadline=number(start_operation_,"deadline_host_ns",UINT64_MAX);
+  if(now>=deadline){
+   resolve_pending_system_jank_unavailable("来源未在本次启动预算内就绪",true,now);
+  }else{
+   for(const auto&t:raw.at("new_presented_ns")){
+    const auto ts=t.get<std::string>();
+    auto ev=raw["jank_annotations"].value(ts,json::object());
+    if(ev.is_object()&&ev.value("jank",json(nullptr)).is_boolean()&&pending_system_jank_timestamps_.size()<2)pending_system_jank_timestamps_.insert(ts);
+   }
+   if(pending_system_jank_timestamps_.size()>=2){
+    admit_pending_system_jank(now);
+    inline_admitted_now=selected_.contains("system_jank");
+   }else{
+    inline_deferred_annotations=raw["jank_annotations"];
+   }
+  }
+ }
  if(tools&&complete&&start_actual_&&!tool_jank_live_){tool_jank_live_.emplace(start_actual_,UINT64_MAX);tool_big_jank_live_.emplace(start_actual_,UINT64_MAX);}
  for(auto&t:raw.at("new_presented_ns")){
   auto time=std::stoull(t.get<std::string>());json interval=nullptr,slow=nullptr;
@@ -143,7 +203,7 @@ void Coordinator::frame_sample(json raw,uint64_t now){
   if(selected_.contains("system_jank")){
    auto annotations=raw.value("jank_annotations",json::object());auto evidence=annotations.value(t.get<std::string>(),json{{"jank",nullptr},{"reason","未取得系统帧分类"},{"source",frametimeline_source}});
    frame["jank"]=complete?evidence.value("jank",json(nullptr)):json(nullptr);evidence["population_valid"]=complete;frame["jank_evidence"]=evidence;
-   if(complete){jank_population++;if(frame["jank"].is_boolean()){jank_classified++;if(frame["jank"].get<bool>())jank_count++;}}
+   if(complete){jank_population++;if(frame["jank"].is_boolean()){jank_classified++;if(session_classified_jank_timestamps_.size()<2)session_classified_jank_timestamps_.insert(t.get<std::string>());if(frame["jank"].get<bool>())jank_count++;}}
   }
   frame_rows.push_back(std::move(frame));
   last_frame_ns_=time;last_frame_condition_id_=condition_key;
@@ -162,7 +222,7 @@ void Coordinator::frame_sample(json raw,uint64_t now){
  if(selected_.contains("system_jank")){
   add("system_jank",jank_classified?json(jank_count):json(nullptr),"次",static_cast<double>(jank_classified));auto&metric=values["system_jank"];metric["source"]=frametimeline_source;
   set_classification_stats(metric,jank_count,jank_classified,jank_population);
-  if(jank_classified)ready_metrics_.insert("system_jank");else{metric["health"]="waiting";metric["reason"]="等待与目标呈现帧唯一关联的 FrameTimeline 分类";}
+  if(jank_classified&&session_classified_jank_timestamps_.size()>=2)ready_metrics_.insert("system_jank");else if(!jank_classified){metric["health"]="waiting";metric["reason"]="等待与目标呈现帧唯一关联的 FrameTimeline 分类";}
  }
  if(tools)for(auto id:{"tool_jank","tool_big_jank"})if(selected_.contains(id)){
   add(id,nullptr,"次",0);auto&metric=values[id];auto summary=tool_jank_.metric(std::string(id)=="tool_big_jank");
@@ -178,7 +238,14 @@ void Coordinator::frame_sample(json raw,uint64_t now){
  if(values.contains("slow_frames")&&!budget){values["slow_frames"]["health"]="not_applicable";values["slow_frames"]["reason"]=expectation=="on_demand"?"场景为按需更新":"请填写目标帧率后分析工具慢帧";}
  if(raw.value("not_applicable",false))for(auto it=values.begin();it!=values.end();++it){it.value()["health"]="not_applicable";it.value()["reason"]=raw.value("reason","");it.value()["value"]=nullptr;}
  if(values.contains("slow_frames"))values["slow_frames"]["applicability_evidence"]={{"target_fps",target_fps},{"update_expectation",expectation},{"source","frozen_conditions"}};
- if(complete){auto observation=static_cast<int64_t>(number(raw["window"],"end_ns"))+std::stoll(raw["clock_mapping"]["offset_lower_ns"].get<std::string>());if(observation>=0)for(auto it=values.begin();it!=values.end();++it)it.value()["observation_host_lower_ns"]=dec(observation);}
+ bool window_entirely_pre_barrier=false;
+ if(complete){
+  auto obs_lower=static_cast<int64_t>(number(raw["window"],"end_ns"))+std::stoll(raw["clock_mapping"]["offset_lower_ns"].get<std::string>());
+  auto obs_upper=static_cast<int64_t>(number(raw["window"],"end_ns"))+std::stoll(raw["clock_mapping"]["offset_upper_ns"].get<std::string>());
+  if(obs_lower>=0)for(auto it=values.begin();it!=values.end();++it)it.value()["observation_host_lower_ns"]=dec(obs_lower);
+  if(obs_upper>=0)for(auto it=values.begin();it!=values.end();++it)it.value()["observation_host_upper_ns"]=dec(obs_upper);
+  if(first_committed_&&start_actual_&&(obs_upper<0||static_cast<uint64_t>(obs_upper)<start_actual_))window_entirely_pre_barrier=true;
+ }
  const auto evidence=raw.value("condition_evidence",json::object());
  const bool query_healthy=!gap&&!raw.value("context_baseline",false)&&frame_conditions_observed(evidence);
  if(lifecycle_=="starting"&&!query_healthy){frame_ready_=false;for(const auto&id:selected_)if(frame_metric(id))ready_metrics_.erase(id);}
@@ -190,26 +257,71 @@ void Coordinator::frame_sample(json raw,uint64_t now){
   if(!open_frame_event_.is_null()){auto closed=open_frame_event_;closed["right_censored"]=false;closed["end_host_ns"]=frame_rows.front()["host_upper_ns"];closed["classification"]=complete?"presentation_resumed":"presentation_resumed_after_unknown_gap";raw["frame_events"]=json::array({closed});open_frame_event_=nullptr;}
   last_presented_host_ns_=number(frame_rows.back(),"host_upper_ns");
  }
- raw["capture_phase"]=stop_barrier_?"stop_drain":first_committed_?"measurement":"preparation";
+ const uint64_t read_end_ns=number(raw,"read_end_host_ns");
+ const bool host_read_before_barrier=first_committed_&&start_actual_&&(read_end_ns?read_end_ns<start_actual_:now<start_actual_);
+ const bool pre_barrier_window=first_committed_&&start_actual_&&(host_read_before_barrier||window_entirely_pre_barrier||(!frame_rows.empty()&&number(frame_rows.back(),"host_upper_ns")<start_actual_));
+ raw["capture_phase"]=stop_barrier_?"stop_drain":(first_committed_&&!pre_barrier_window)?"measurement":"preparation";
  last_frame_clock_=raw.value("clock_mapping",json(nullptr));
  if(stop_barrier_)raw["stop_cutoff_host_ns"]=dec(stop_at_);
  json row={{"sequence",dec(++sequence_)},{"device_timestamp_ns",dec(last_frame_ns_)},{"host_timestamp_ns",dec(now)},
   {"interval_start_host_ns",dec(last_frame_host_ns_?last_frame_host_ns_:now)},{"metrics",values},{"raw",raw},{"source",raw["source"]}};
  last_frame_host_ns_=now;
- if(complete&&selected_.contains("system_jank")&&raw.contains("classification_batch")&&!frame_rows.empty()){
-  PendingClassification pending{sequence_,frame_segment_,number(frame_rows.back(),"host_lower_ns"),last_frame_ns_,{}};
+ if(complete&&(selected_.contains("system_jank")||pending_system_jank())&&raw.contains("classification_batch")&&!frame_rows.empty()){
+  PendingClassification pending{sequence_,frame_segment_,number(frame_rows.back(),"host_lower_ns"),last_frame_ns_,{},raw.value("capture_phase","preparation")};
   for(const auto&frame:frame_rows)pending.timestamps.insert(frame.at("timestamp_ns").get<std::string>());
   pending_classifications_[number(raw,"classification_batch")]=std::move(pending);
  }
- session_["sample_count"]=sequence_;for(auto it=values.begin();it!=values.end();++it)metrics_[it.key()]=it.value();
+ if(complete&&pending_system_jank()&&!raw.contains("classification_batch")&&inline_deferred_annotations.is_object()&&!frame_rows.empty()){
+  PendingClassification pending{sequence_,frame_segment_,number(frame_rows.back(),"host_lower_ns"),last_frame_ns_,{},raw.value("capture_phase","preparation")};
+  for(const auto&frame:frame_rows)pending.timestamps.insert(frame.at("timestamp_ns").get<std::string>());
+  if(deferred_system_jank_.size()>=prep_max_events_per_source){deferred_system_jank_.pop_front();integrity_="with_gaps";}
+  deferred_system_jank_.push_back({std::move(pending),json{{"jank_annotations",std::move(inline_deferred_annotations)},{"frametimeline_diagnostics",raw.value("frametimeline_diagnostics",json::object())}},now});
+ }
+ session_["sample_count"]=sequence_;
+ if(!first_committed_||raw.value("capture_phase","")!="preparation")for(auto it=values.begin();it!=values.end();++it)metrics_[it.key()]=it.value();
  const auto committed_lifecycle=lifecycle_;session_["integrity"]=integrity_;
  try{storage_.append(row,nullptr,&session_);}catch(const std::exception&e){storage_failed(e,now);return;}
+ if(inline_admitted_now&&!deferred_system_jank_.empty()&&!stop_barrier_&&session_.is_object()){
+  auto queued=std::move(deferred_system_jank_);deferred_system_jank_.clear();
+  struct ReplayFloorScope{uint64_t&floor;uint64_t prev;ReplayFloorScope(uint64_t&f,uint64_t v):floor(f),prev(f){floor=std::max(floor,v);}~ReplayFloorScope(){floor=prev;}};
+  ReplayFloorScope replay_scope(replay_barrier_floor_ns_,std::max(now,host_now_ns()));
+  for(auto&item:queued){
+   if(stop_barrier_||session_.is_null())break;
+   commit_frame_classification(std::move(item.pending),item.revision,item.received_ns);
+  }
+ }
+ const auto commit_now=host_now_ns();
+ refresh_capabilities_from_batch(values,now,true,complete,query_healthy,raw.value("not_applicable",false));
+ bool has_fresh_valid_frame=false;
+ for(auto it=values.begin();it!=values.end();++it){
+  const auto&v=it.value();
+  if(!frame_metric(it.key())||!v.value("fresh_observation",false)||v.value("late_observation",false))continue;
+  if(tool_jank_metric(it.key())&&v.value("display_status","")=="warmup")continue;
+  if(v.value("health","")=="valid"||(it.key()=="slow_frames"&&v.value("health","")=="not_applicable"&&complete&&!raw.value("not_applicable",false))){has_fresh_valid_frame=true;break;}
+ }
  bool qualified=complete&&(selected_.contains("fps")||selected_.contains("frame_interval")||selected_.contains("long_frames")||selected_.contains("slow_frames")||budget.has_value()||jank_classified>0||tools);
+ bool timing_updated=false;
  if(qualified){
+  if(!first_committed_&&!stop_barrier_&&query_healthy&&has_fresh_valid_frame&&!session_.contains("prep_frame_verified_host_ns")){
+   session_["prep_frame_verified_host_ns"]=dec(commit_now);
+   session_["core_accepted_to_prep_frame_verified_ms"]=commit_now>=start_request_?(commit_now-start_request_)/1000000ULL:0;
+   if(start_task_)start_task_->costs->event("frame","prep_frame_verified","ready",commit_now);
+   timing_updated=true;
+  }
   frame_ready_=lifecycle_!="starting"||query_healthy;last_observation_=now;last_valid_until_=health_.boundary();
   begin_measurement(now);
+  if(first_committed_&&!stop_barrier_&&!session_.contains("first_formal_fps_host_ns")&&values.contains("fps")&&
+     values["fps"].value("health","")=="valid"&&values["fps"]["value"].is_number()&&
+     values["fps"].value("fresh_observation",false)&&!values["fps"].value("late_observation",false)&&
+     raw.value("capture_phase","")=="measurement"){
+   session_["first_formal_fps_host_ns"]=dec(commit_now);
+   session_["core_accepted_to_first_formal_fps_ms"]=commit_now>=start_request_?(commit_now-start_request_)/1000000ULL:0;
+   session_["core_recording_to_first_formal_fps_ms"]=commit_now>=start_actual_?(commit_now-start_actual_)/1000000ULL:0;
+   if(start_task_)start_task_->costs->event("frame","first_formal_fps","committed",commit_now);
+   timing_updated=true;
+  }
   if(std::any_of(values.begin(),values.end(),[](const json&value){auto health=value.value("health","");return (health=="valid"||health=="not_applicable")&&value.value("fresh_observation",false)&&!value.value("late_observation",false);}))source_recovered("frame",now);
   if(waiting_since_&&recovered){waiting_since_=0;recovery_first_=0;notice("observations_recovered","逐帧连续两个合格窗口已恢复");}
  }
- session_["integrity"]=integrity_;if(committed_lifecycle!=lifecycle_&&!persist_session(now))return;emit();
+ session_["integrity"]=integrity_;if((committed_lifecycle!=lifecycle_||timing_updated)&&!persist_session(commit_now))return;emit();
 }

@@ -153,6 +153,24 @@ std::string parent_owner(const Surface& child,const Surfaces& all,const std::vec
         const auto raw=list_name(current->name);
         std::string basename=current->name;
         if(raw&&raw->has_id)basename.resize(basename.rfind('#'));
+        if(wm.empty()&&!sessions.empty()){
+            const auto sp=basename.find(' ');
+            if(sp!=std::string::npos&&sp>0&&sp+1<basename.size()){
+                const auto tok=basename.substr(0,sp),title=basename.substr(sp+1);
+                const Window* endpoint=nullptr;
+                for(const auto& s:sessions)if(s.token==tok&&component(s.component)==component(title)){
+                    if(endpoint||s.conflict)return "layer_evidence_conflict";
+                    endpoint=&s;
+                }
+                if(endpoint){
+                    if(current->session_pid&&*current->session_pid!=pid)return "owner_pid_uid_conflict";
+                    if(current->session_uid&&*current->session_uid!=uid)return "owner_pid_uid_conflict";
+                    if(endpoint->pid!=pid||endpoint->uid!=uid)return "owner_pid_uid_conflict";
+                    if(!endpoint->surface||!endpoint->ready)return "target_visibility_not_verified";
+                    return "surface_proto_parent_and_wm_text_session";
+                }
+            }
+        }
         const WmWindow* match=nullptr;
         for(const auto& w:wm){
             if((w.layer && *w.layer!=current->id)||basename!=w.token+" "+w.title)continue;
@@ -233,7 +251,7 @@ FrameLayerObservation observe_proto_layers(const std::string& sf,const std::stri
         else if(!s.visible)e.reason="target_visibility_not_verified";
         else if((s.uid&&s.uid!=uid)||(s.session_uid&&s.session_uid!=uid)||(s.session_pid&&s.session_pid!=pid))e.reason="owner_pid_uid_conflict";
         else if(s.session_pid==pid&&(s.uid==uid||s.session_uid==uid))e.owner_evidence="direct_layer_pid_uid";
-        else if(wm.empty())e.reason="proto_window_required";
+        else if(wm.empty()&&sessions.empty())e.reason="proto_window_required";
         else {
             auto proof=parent_owner(s,all,windows_by_layer,sessions,pid,uid);
             if(proof.starts_with("surface_proto_"))e.owner_evidence=proof;else e.reason=proof;
@@ -282,9 +300,10 @@ FrameLayerObservation resolve_structured_layers(std::map<std::string,std::string
         result=inspect();
         if(result.missing_evidence=="proto_window_required"){read("wm_proto","window --proto");result=inspect();}
         if(result.missing_evidence=="proto_wm_session_required"){read("windows","window windows");result=inspect();}
+        if(!result.missing_evidence.empty()&&input("wm_proto").empty()&&!input("windows").empty()){read("wm_proto","window --proto");result=inspect();}
         fallback=result.missing_evidence;
     }catch(const Error& e){
-        if(e.code=="proto_identity_conflict"||e.code=="frame_stop_timeout"||e.code=="operation_cancelled")throw;
+        if(e.code=="proto_identity_conflict"||e.code=="frame_stop_timeout"||e.code=="operation_cancelled"||e.code=="helper_protocol"||e.code=="pfcs_worker_unreaped")throw;
         fallback=e.code.starts_with("frametimeline_")?"proto_malformed":e.code;
     }
     preference.fallback_reason=fallback;
@@ -295,7 +314,7 @@ FrameLayerObservation resolve_structured_layers(std::map<std::string,std::string
     preference.retry_at=unsupported?UINT64_MAX:now+(transient?1000000000ULL:5000000000ULL);
     read("metadata","SurfaceFlinger");
     if(input("windows").empty())try{read("windows","window windows");}catch(const Error& e){
-        if(e.code=="operation_cancelled"||e.code=="frame_stop_timeout")throw;
+        if(e.code=="operation_cancelled"||e.code=="frame_stop_timeout"||e.code=="helper_protocol"||e.code=="pfcs_worker_unreaped")throw;
     }
     return observe_frame_layers(inputs,target);
 }

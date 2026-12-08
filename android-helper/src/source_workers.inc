@@ -30,7 +30,7 @@ public:
     void battery_api(uint32_t port,std::string token){options_.api_enabled=true;options_.api_port=port;options_.api_token=std::move(token);}
     std::uint32_t launch(std::uint32_t due,std::uint64_t now,bool terminal=false){
         std::uint32_t launched{};
-        for(auto mask:{due&(app_cpu|system_cpu),due&app_rss,due&(battery|battery_power),due&cpu_frequency,due&system_network,due&app_pss,due&thermal}){
+        for(auto mask:{due&(app_cpu|system_cpu|app_rss),due&(battery|battery_power),due&cpu_frequency,due&system_network,due&app_pss,due&thermal}){
             const auto physical_mask=(mask&(battery|battery_power))?mask|battery|battery_power:mask;
             if(!mask||std::any_of(jobs_.begin(),jobs_.end(),[&](const Job&j){return (j.mask&physical_mask)!=0;})||std::any_of(retiring_.begin(),retiring_.end(),[&](const auto&j){return (j.second&physical_mask)!=0;}))continue;
             std::string csv;for(auto [bit,name]:std::vector<std::pair<unsigned,const char*>>{{app_cpu,"app_cpu"},{system_cpu,"system_cpu"},{app_rss,"app_rss"},{battery,"battery"},{cpu_frequency,"cpu_frequency"},{system_network,"system_network"},{app_pss,"app_pss"},{battery_power,"battery_power"},{thermal,"thermal"}})if(mask&bit){if(!csv.empty())csv+=',';csv+=name;}

@@ -14,7 +14,7 @@
 namespace perfcat {
 namespace {
 constexpr size_t package_limit=16*1024*1024, manifest_limit=1024*1024, retain=10;
-const std::vector<std::string> input_names={"clock_before","clock_after","activity","power","process","layers","sf_proto","wm_proto","windows","metadata","latency","latency_clock_before","latency_clock_after"};
+const std::vector<std::string> input_names={"clock_before","clock_after","activity","power_proto","power","process","layers","sf_proto","wm_proto","windows","metadata","latency","latency_clock_before","latency_clock_after"};
 std::mutex disk;
 bool plain(const fs::path& p) {
 #ifdef _WIN32
@@ -47,7 +47,7 @@ void publish_manifest(const fs::path& dir,const json& manifest){
 #endif
  }catch(...){std::error_code ec;fs::remove(temp,ec);throw;}
 }
-std::string file_name(size_t batch,const std::string& key){return std::to_string(batch)+"-"+key+((key=="sf_proto"||key=="wm_proto")?".pb":".txt");}
+std::string file_name(size_t batch,const std::string& key){return std::to_string(batch)+"-"+key+((key=="sf_proto"||key=="wm_proto"||key=="power_proto")?".pb":".txt");}
 void rotate(const fs::path& root){
  std::vector<fs::path> dirs;
  static const std::regex owned("frame-[a-f0-9]{32}");
@@ -122,6 +122,10 @@ json replay_frame_evidence(const fs::path& dir){
  for(auto& b:m["batches"]){
   FrameInputs raw;
   for(auto& name:input_names){
+   if(!b.at("files").contains(name)){
+    if(name=="power_proto")continue;
+    throw Error("invalid_manifest","缺少诊断文件条目 "+name);
+   }
    const auto& f=b.at("files").at(name);auto status=f.at("status").get<std::string>();
    if(status=="omitted_limit")throw Error("evidence_incomplete","诊断输入因预算省略");
    if(status=="not_requested")continue;

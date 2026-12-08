@@ -97,7 +97,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     // Diagnostics are best effort and must not delay or fail a capture.
     void core.recordStartTiming(timing).catch(()=>{});
   },[core]);
-  useEffect(()=>{const timing=startTiming.current!.observe(s);if(timing)logStartTiming(timing);},[s,logStartTiming]);
+  useEffect(()=>{for(const timing of startTiming.current!.observeAll(s))logStartTiming(timing);},[s,logStartTiming]);
   const selectionGeneration = useRef(0);
   const [records, setRecords] = useState<RecordInfo[]>([]);
   const [historyFilter, setHistoryFilter] = useState('');

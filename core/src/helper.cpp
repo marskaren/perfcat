@@ -25,14 +25,105 @@ std::optional<uint64_t> helper_terminal_target(const json&clock,uint64_t cutoff)
   auto add=static_cast<uint64_t>(-(lo+1))+1;if(cutoff>UINT64_MAX-add)return {};return cutoff+add;
  }catch(const std::exception&){return {};}
 }
-static json read_clock_map(const std::string&serial,const std::string&path,const Adb*adb){if(adb){adb->check();adb->cost("clock_requests");adb->cost("requests");}auto requested=host_now_ns();AdbStream stream(serial,{path,"--clock"},2000,[adb]{return adb&&adb->cancelled();});HelperDecoder decoder;std::vector<uint8_t>bytes;while(host_now_ns()-requested<2000000000ULL){if(adb)adb->check();if(stream.read(bytes,20))for(auto&message:decoder.feed(bytes))if(message.kind==4){auto received=host_now_ns();if(received-requested>500000000ULL)throw Error("clock_uncertain","设备时钟映射往返超过500ms");auto mono=number(message.data,"mono_ns");return {{"host_request_ns",dec(requested)},{"host_response_ns",dec(received)},{"device_mono_ns",dec(mono)},{"device_boot_ns",message.data.at("boot_ns")},{"offset_lower_ns",std::to_string(static_cast<int64_t>(requested)-static_cast<int64_t>(mono)-16000000)},{"offset_upper_ns",std::to_string(static_cast<int64_t>(received)-static_cast<int64_t>(mono)+16000000)},{"clock_resolution_allowance_ns","16000000"}};}if(stream.exited())break;}throw Error("clock_unavailable","无法建立手机采集时钟映射");}
-json helper_clock_map(const std::string&serial,const std::string&path,const Adb*adb,bool force){
- if(!adb||!adb->task())return read_clock_map(serial,path,adb);
- auto cache=adb->task()->clocks;std::unique_lock<std::timed_mutex>lock(cache->mutex,std::defer_lock);
- while(!lock.try_lock_for(std::chrono::milliseconds(10)))adb->check();adb->check();
- auto it=cache->mappings.find(serial);
- if(!force&&it!=cache->mappings.end()&&host_now_ns()<number(it->second,"host_response_ns")+30000000000ULL){adb->cost("clock_cache_hits");return it->second;}
- auto value=read_clock_map(serial,path,adb);cache->mappings[serial]=value;return value;
+namespace {
+std::shared_ptr<std::timed_mutex> caps_probe_mutex(const std::string& key){
+ static std::mutex mu;
+ static std::map<std::string,std::weak_ptr<std::timed_mutex>> locks;
+ std::lock_guard guard(mu);
+ auto v=locks[key].lock();
+ if(!v){v=std::make_shared<std::timed_mutex>();locks[key]=v;}
+ return v;
+}
+}
+HelperCapabilities probe_helper_capabilities(const Adb&adb,const std::string&serial,const std::string&deployed_path,const std::string&boot_id,const std::string&helper_sha256){
+ adb.check();
+ const std::string cache_key=(!boot_id.empty()&&!helper_sha256.empty())?(utf8_path(adb.executable())+"/"+serial+"/"+boot_id+"/"+helper_sha256):"";
+ auto cache=adb.task()?adb.task()->deployment:nullptr;
+ auto lookup_cache=[&]()->std::optional<HelperCapabilities>{
+  if(!cache||cache_key.empty())return std::nullopt;
+  std::lock_guard lock(cache->mutex);
+  if(auto it=cache->helper_capabilities.find(cache_key);it!=cache->helper_capabilities.end()){
+   adb.cost("helper_capabilities_cache_hits");
+   HelperCapabilities caps;caps.legacy=it->second.value("legacy",false);
+   for(const auto&f:it->second.value("features",json::array()))if(f.is_string())caps.features.insert(f.get<std::string>());
+   return caps;
+  }
+  return std::nullopt;
+ };
+ if(auto hit=lookup_cache())return *hit;
+ std::shared_ptr<std::timed_mutex> key_mu;
+ std::unique_lock<std::timed_mutex> key_guard;
+ if(cache&&!cache_key.empty()){
+  key_mu=caps_probe_mutex(cache_key);
+  key_guard=std::unique_lock<std::timed_mutex>(*key_mu,std::defer_lock);
+  while(!key_guard.try_lock_for(std::chrono::milliseconds(20)))adb.check();
+  if(auto hit=lookup_cache())return *hit;
+ }
+ adb.cost("helper_capabilities_probes");
+ auto res=adb.shell_detailed(serial,{deployed_path,"--capabilities","v1"},2000);
+ HelperCapabilities caps;
+ if(res.exit_code==0){
+  json parsed;
+  try{parsed=json::parse(res.out);}catch(const std::exception&){throw Error("helper_protocol","手机采集组件能力声明格式无效");}
+  if(!parsed.is_object()||parsed.value("contract","")!="perfcat-helper-caps-v1"||!parsed.contains("features")||!parsed["features"].is_array())
+   throw Error("helper_protocol","手机采集组件能力声明协议不兼容");
+  for(const auto&f:parsed["features"]){
+   if(!f.is_string())throw Error("helper_protocol","手机采集组件能力项格式无效");
+   caps.features.insert(f.get<std::string>());
+  }
+ }else{
+  const bool exact_legacy_err=res.err=="perfcat-helper: unknown option\n"||(!res.used_smart_socket&&res.err=="perfcat-helper: unknown option\r\n");
+  if(res.out.empty()&&res.exit_code==2&&exact_legacy_err){
+   caps.legacy=true;
+   adb.cost("helper_legacy_capability_fallbacks");
+  }else{
+   throw Error("helper_protocol","手机采集组件能力探测返回异常");
+  }
+ }
+ if(cache&&!cache_key.empty()){
+  json entry={{"legacy",caps.legacy},{"features",json::array()}};
+  for(const auto&f:caps.features)entry["features"].push_back(f);
+  std::lock_guard lock(cache->mutex);
+  cache->helper_capabilities[cache_key]=std::move(entry);
+ }
+ return caps;
+}
+static json read_clock_map(const std::string&serial,const std::string&path,const Adb*adb,uint16_t server_port=0){
+ const uint16_t port=server_port?server_port:(adb?adb->stream_port():Adb::default_adb_server_port());
+ const std::string host=adb?adb->stream_host():Adb::default_adb_endpoint().host;
+ if(adb){adb->check();adb->cost("clock_requests");adb->cost("requests");adb->cost("adb_smart_socket_requests");}auto requested=host_now_ns();AdbStream stream(serial,{path,"--clock"},2000,[adb]{return adb&&adb->cancelled();},port,host);HelperDecoder decoder;std::vector<uint8_t>bytes;while(host_now_ns()-requested<2000000000ULL){if(adb)adb->check();if(stream.read(bytes,20))for(auto&message:decoder.feed(bytes))if(message.kind==4){auto received=host_now_ns();if(received-requested>500000000ULL)throw Error("clock_uncertain","设备时钟映射往返超过500ms");auto mono=number(message.data,"mono_ns");return {{"host_request_ns",dec(requested)},{"host_response_ns",dec(received)},{"device_mono_ns",dec(mono)},{"device_boot_ns",message.data.at("boot_ns")},{"offset_lower_ns",std::to_string(static_cast<int64_t>(requested)-static_cast<int64_t>(mono)-16000000)},{"offset_upper_ns",std::to_string(static_cast<int64_t>(received)-static_cast<int64_t>(mono)+16000000)},{"clock_resolution_allowance_ns","16000000"}};}if(stream.exited()){if(decoder.has_buffered_bytes())throw Error("helper_protocol","设备时钟映射协议流在完整帧前意外截断");break;}}throw Error("clock_unavailable","无法建立手机采集时钟映射");
+}
+json helper_clock_map(const std::string&serial,const std::string&path,const Adb*adb,bool force,const std::string&boot_id,uint16_t server_port){
+ const uint16_t port=server_port?server_port:(adb?adb->stream_port():Adb::default_adb_server_port());
+ if(!adb||!adb->task())return read_clock_map(serial,path,adb,port);
+ auto cache=adb->task()->clocks;
+ const auto key=boot_id.empty()?serial:(serial+"/"+boot_id);
+ uint64_t my_epoch=0,my_key_epoch=0;
+ {
+  std::lock_guard lock(cache->mutex);
+  adb->check();
+  my_epoch=cache->epoch.load(std::memory_order_acquire);
+  if(force){
+   cache->mappings.erase(key);
+   my_key_epoch=++cache->key_epochs[key];
+  }else{
+   if(auto ke=cache->key_epochs.find(key);ke!=cache->key_epochs.end())my_key_epoch=ke->second;
+   auto it=cache->mappings.find(key);
+   const auto now=host_now_ns();
+   if(it!=cache->mappings.end()){
+    const auto response=number(it->second,"host_response_ns");
+    if(response&&now>=response&&now<response+30000000000ULL){adb->cost("clock_cache_hits");return it->second;}
+   }
+  }
+ }
+ auto value=read_clock_map(serial,path,adb,port);
+ {
+  std::lock_guard lock(cache->mutex);
+  auto ke=cache->key_epochs.find(key);
+  const uint64_t current_key_epoch=ke==cache->key_epochs.end()?0:ke->second;
+  if(cache->epoch.load(std::memory_order_acquire)==my_epoch&&current_key_epoch==my_key_epoch)cache->mappings[key]=value;
+ }
+ return value;
 }
 std::vector<uint8_t> helper_api_control(uint64_t sequence,const std::string&session,const json&api){
  auto token=api.at("token").get<std::string>();need(token.size()==32);
@@ -69,13 +160,26 @@ CpuReading cpu_reading(const json&s,const json&h){
  if(valid("2")){r.system_valid=true;for(size_t i=0;i<8;i++)r.total[i]=std::stoull(f["2"]["ticks"][i].get<std::string>());}
  if(valid("4")){r.online_valid=true;r.online=f["4"]["value"].get<std::string>();}return r;
 }
-HelperRun::HelperRun(const Adb&adb,fs::path helper,json target,std::string session,std::vector<std::string>metrics,Callback cb,bool probe,unsigned period_ms){
- worker_=std::thread([this,adb,helper=std::move(helper),target=std::move(target),session=std::move(session),metrics=std::move(metrics),cb=std::move(cb),probe,period_ms]{
-  bool deployed=false,clean=false;json receipt=json::object();auto setup=adb.interruptible([this]{return stop_.load();});
+HelperRun::HelperRun(const Adb&adb,fs::path helper,json target,std::string session,std::vector<std::string>metrics,Callback cb,bool probe,unsigned period_ms,unsigned initial_baseline_ms){
+ worker_=std::thread([this,adb,helper=std::move(helper),target=std::move(target),session=std::move(session),metrics=std::move(metrics),cb=std::move(cb),probe,period_ms,initial_baseline_ms]{
+  bool remote_touched=false,clean=false;json receipt=json::object();auto setup=adb.interruptible([this]{return stop_.load();});
+  const auto boot_id=target.value("boot_id",std::string()),hw_serial=target.value("hardware_serial",std::string());
   try{
-   auto serial=target.at("serial").get<std::string>();auto path=setup.deploy(serial,session,helper,target.value("boot_id",""));deployed=true;if(stop_)throw Error("cancelled","启动已取消");
+   auto serial=target.at("serial").get<std::string>();
+   setup.check();if(!fs::is_regular_file(helper))throw Error("helper_missing","手机采集组件缺失，请修复安装");
+   remote_touched=true;
+   auto path=setup.deploy(serial,session,helper,boot_id);if(stop_)throw Error("cancelled","启动已取消");
    std::set<std::string>deps;for(auto&m:metrics)deps.insert(m=="app_cpu_normalized"?"app_cpu":power_metric(m)?"battery_power":m);
    unsigned power_fields=0;for(const auto&m:metrics)power_fields|=helper::power_fields(m);
+   unsigned applied_initial_baseline_ms=0;
+   const bool has_diff=deps.contains("app_cpu")||deps.contains("system_cpu")||deps.contains("system_network");
+   if(!probe&&initial_baseline_ms>0&&has_diff){
+    std::string helper_sha=target.value("helper_sha256",std::string());
+    if(helper_sha.empty()){try{helper_sha=setup.component_hash(helper);}catch(...){}}
+    auto caps=probe_helper_capabilities(setup,serial,path,target.value("boot_id",""),helper_sha);
+    if(caps.features.contains("initial_baseline_ms"))applied_initial_baseline_ms=initial_baseline_ms;
+    else adb.cost("helper_initial_baseline_omitted");
+   }
    bool api_enabled=false;std::string api_port,api_token;
    std::future<json> api_future;
    struct CancelApiOnExit{std::atomic<bool>&stop;~CancelApiOnExit(){stop=true;}} cancel_api{stop_};
@@ -98,15 +202,31 @@ HelperRun::HelperRun(const Adb&adb,fs::path helper,json target,std::string sessi
     if(probe){auto api=api_future.get();if(api.is_object()){api_enabled=true;api_port=dec(api.at("port").get<unsigned>());api_token=api.at("token");}}
    }
    std::string csv;for(auto&m:deps){if(!csv.empty())csv+=',';csv+=m;}
-   std::vector<std::string>args={path,"--session",session,"--package",target.at("package").get<std::string>(),"--pid",target.at("pid").get<std::string>(),"--start-ticks",target.at("process_start_ticks").get<std::string>(),"--metrics",csv,"--period-ms",std::to_string(period_ms)};if(deps.contains("battery")||power_fields){args.push_back("--power-fields");args.push_back(dec(power_fields));}if(probe)args.push_back("--probe");if(api_enabled){args.push_back("--battery-api");args.push_back("--battery-api-port");args.push_back(api_port);args.push_back("--battery-api-token");args.push_back(api_token);}
-    auto clock=helper_clock_map(serial,path,&setup);auto clock_at=host_now_ns();setup.check();adb.cost("requests");adb.stage("stream","opening");
+   std::vector<std::string>args={path,"--session",session,"--package",target.at("package").get<std::string>(),"--pid",target.at("pid").get<std::string>(),"--start-ticks",target.at("process_start_ticks").get<std::string>(),"--metrics",csv,"--period-ms",std::to_string(period_ms)};
+   if(applied_initial_baseline_ms>0){args.push_back("--initial-baseline-ms");args.push_back(std::to_string(applied_initial_baseline_ms));}
+   if(deps.contains("battery")||power_fields){args.push_back("--power-fields");args.push_back(dec(power_fields));}if(probe)args.push_back("--probe");if(api_enabled){args.push_back("--battery-api");args.push_back("--battery-api-port");args.push_back(api_port);args.push_back("--battery-api-token");args.push_back(api_token);}
+    auto clock=helper_clock_map(serial,path,&setup,false,target.value("boot_id",""));auto clock_at=number(clock,"host_response_ns",host_now_ns());setup.check();adb.cost("requests");adb.cost("adb_smart_socket_requests");adb.stage("stream","opening");
     // Cancellation interrupts connection setup. Once connected, the supervisor
     // still needs its bounded control channel to finalize/stop the owned lease.
-    bool opening=true;AdbStream p(serial,args,3000,[&]{return opening&&setup.cancelled();});opening=false;HelperDecoder decoder;
-   uint64_t control=1,last_lease=0,stop_at=0,clock_segment=0;uint16_t peer_version=0;json closure=json::object();uint64_t terminal_samples=0;bool got_exit=false,forced=false;uint64_t samples_received=0;std::vector<uint8_t>bytes;
+    bool opening=true;AdbStream p(serial,args,3000,[&]{return opening&&setup.cancelled();},setup.stream_port(),setup.stream_host());opening=false;HelperDecoder decoder;
+   uint64_t control=1,last_lease=0,stop_at=0,clock_segment=0;uint16_t peer_version=0;json closure=json::object();uint64_t terminal_samples=0;bool got_exit=false,forced=false;uint64_t samples_received=0,cpu_samples=0,net_samples=0;
+   bool api_pending=!probe&&api_future.valid(),api_attached=false;
+   std::vector<uint8_t>bytes;
    while(true){
     auto now=host_now_ns();if(adb.cancelled())stop_=true;
-    if(!stop_&&peer_version>=5&&api_future.valid()&&api_future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){auto api=api_future.get();if(api.is_object()){setup.check();adb.stage("api",p.write(helper_api_control(control++,session,api))?"attached":"unavailable");}}
+    if(!stop_&&peer_version>=5&&api_future.valid()&&api_future.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+     auto api=api_future.get();
+     if(api.is_object()){
+      setup.check();
+      const bool sent=p.write(helper_api_control(control++,session,api));
+      adb.stage("api",sent?"attached":"unavailable");
+      if(sent){api_attached=true;}
+      else{api_pending=false;cb("helper_api_status",{{"available",false},{"reason","电池组件挂接失败"}});}
+     }else{
+      api_pending=false;
+      cb("helper_api_status",{{"available",false},{"reason","可选电池组件不可用"}});
+     }
+    }
     if(stop_&&!stop_at){
      auto cutoff=stop_cutoff_.load();auto target_mono=helper_terminal_target(clock,cutoff);
      closure={{"requested",cutoff>0},{"cutoff_host_ns",dec(cutoff)},{"observations",json::object()}};
@@ -128,14 +248,28 @@ HelperRun::HelperRun(const Adb&adb,fs::path helper,json target,std::string sessi
        // Recalibrate before accepting any values in the new awake segment.
        // Failure emits an explicit gap; the next sample retries calibration.
        try{
-        bool fresh=refresh_collection_clock(target.value("transport","")=="wifi",rebase,host_now_ns()-number(clock,"host_response_ns"),[&](bool force){clock=helper_clock_map(serial,path,&adb,force);});
-        clock_at=host_now_ns();
-        if(!fresh){m["clock_refresh_delayed"]=true;adb.cost("clock_refresh_delayed");clock_at-=25000000000ULL;}
+        bool fresh=refresh_collection_clock(target.value("transport","")=="wifi",rebase,host_now_ns()-number(clock,"host_response_ns"),[&](bool force){clock=helper_clock_map(serial,path,&adb,force,target.value("boot_id",""));});
+        if(fresh)clock_at=number(clock,"host_response_ns",host_now_ns());
+        else{m["clock_refresh_delayed"]=true;adb.cost("clock_refresh_delayed");clock_at=host_now_ns()-25000000000ULL;}
         if(rebase)++clock_segment;
        }
        catch(const Error&e){retain_unmapped();cb("helper_error",{{"code",e.code},{"message",e.what()}});continue;}
       }
-      try{m=map_helper_sample(m,clock);m["clock_segment"]=dec(clock_segment);m["clock_discontinuity"]=rebase;m["resource_session"]=session;m["boot_id"]=target.value("boot_id","");
+      try{m=map_helper_sample(m,clock);m["clock_segment"]=dec(clock_segment);m["clock_discontinuity"]=rebase;m["resource_session"]=session;m["boot_id"]=boot_id;
+       if(api_pending&&m["fields"].contains("14")){
+        const auto&f14=m["fields"]["14"];
+        const bool has_api_attempt=f14.contains("observation")&&f14["observation"].is_object()&&
+         (f14["observation"].contains("api_status")||f14["observation"].contains("api")||
+          f14["observation"].value("source_costs",json::object()).value("api_reads",0)>0);
+        if(api_attached&&has_api_attempt)api_pending=false;
+        if(api_pending)m["battery_api_pending"]=true;
+       }
+       if(applied_initial_baseline_ms>0){
+        bool is_initial_baseline=false;
+        if(m["fields"].contains("1")||m["fields"].contains("2")){if(++cpu_samples==2)is_initial_baseline=true;}
+        if(m["fields"].contains("10")){if(++net_samples==2)is_initial_baseline=true;}
+        if(is_initial_baseline){m["sample_purpose"]="initial_baseline";m["initial_baseline_ms"]=applied_initial_baseline_ms;}
+       }
        if(message.kind==5)++terminal_samples;
        if(stop_at){
         m["stop_read_kind"]=message.kind==5?"boundary_closure":"in_flight";m["resource_stop_cutoff_host_ns"]=dec(stop_cutoff_.load());
@@ -157,11 +291,14 @@ HelperRun::HelperRun(const Adb&adb,fs::path helper,json target,std::string sessi
    }
    closure["observation_status"]=closure.value("requested",false)?(closure["unresolved_sources"].empty()?"complete":"incomplete"):"not_requested";
    closure["terminal_sample_count"]=terminal_samples;closure["note"]="source endpoints only; final metric quality remains authoritative";receipt={{"resource_closure",closure},{"stop_requested_host_ns",dec(stop_at)},{"samples_received",samples_received},{"exit_received",got_exit},{"forced_termination",forced},{"completed_host_ns",dec(host_now_ns())}};
-   clean=got_exit&&p.exited();if(!got_exit&&!stop_)cb("helper_error",{{"code","helper_exited"},{"message",p.error_text().empty()?"手机采集任务已退出":p.error_text()}});
-   if(clean){try{adb.cleanup_scope().cleanup(serial,session);}catch(const std::exception&){clean=false;}}
+   const bool truncated_eof=!got_exit&&decoder.has_buffered_bytes();
+   clean=got_exit&&p.exited()&&!truncated_eof;
+   if(truncated_eof)cb("helper_error",{{"code","helper_protocol"},{"message","手机采集协议流在完整帧前意外截断"}});
+   else if(!got_exit&&!stop_)cb("helper_error",{{"code","helper_exited"},{"message",p.error_text().empty()?"手机采集任务已退出":p.error_text()}});
+   if(clean){try{adb.cleanup_scope().cleanup(serial,session,false,boot_id,hw_serial);}catch(const std::exception&){clean=false;}}
   }catch(const Error&e){cb("helper_error",{{"code",e.code},{"message",e.what()}});}catch(const std::exception&e){cb("helper_error",{{"code","helper_failed"},{"message",e.what()}});}
-  if(deployed&&!clean)try{clean=adb.cleanup_scope().cleanup_if_inactive(target.at("serial"),session);}catch(...){}
-  receipt["cleanup"]=!deployed?"not_required":clean?"confirmed":"unconfirmed";cb("helper_finished",std::move(receipt));
+  if(remote_touched&&!clean)try{clean=adb.cleanup_scope().cleanup_if_inactive(target.at("serial"),session,false,boot_id,hw_serial);}catch(...){}
+  receipt["cleanup"]=!remote_touched?"not_required":clean?"confirmed":"unconfirmed";cb("helper_finished",std::move(receipt));
  });
 }
 HelperRun::~HelperRun(){stop_=true;if(worker_.joinable())worker_.join();}

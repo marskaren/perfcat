@@ -73,7 +73,7 @@ struct Options {
     unsigned power_fields_mask=all_power;
     bool compact_battery=false;
     std::string session, package;
-    std::uint32_t pid{}, metrics{}, period_ms{1000};
+    std::uint32_t pid{}, metrics{}, period_ms{1000}, initial_baseline_ms{0};
     std::uint64_t start_ticks{};
     bool probe{}, self_test{}, api_enabled{};
     std::uint32_t api_port{};std::string api_token;
@@ -140,12 +140,13 @@ private:
 };
 class SamplingSchedule {
 public:
-    SamplingSchedule(std::uint32_t selected, std::uint32_t base_period_ms, std::uint64_t start_ns);
+    SamplingSchedule(std::uint32_t selected, std::uint32_t base_period_ms, std::uint64_t start_ns, std::uint32_t initial_baseline_ms = 0);
     std::uint32_t take_due(std::uint64_t now_ns);
     std::uint64_t next_deadline() const;
 private:
     std::uint32_t selected_;
-    std::uint64_t base_period_ns_, next_base_, next_battery_, next_pss_, next_battery_projection_;
+    std::uint64_t base_period_ns_, initial_baseline_ns_{}, next_base_, next_battery_, next_pss_, next_battery_projection_, next_initial_diff_{};
+    bool initial_baseline_scheduled_{false};
 };
 struct LatencyBatch {
     std::uint64_t refresh_ns{};

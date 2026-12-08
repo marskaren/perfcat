@@ -16,7 +16,7 @@ json Adb::wireless(const std::string&operation,const json&payload,const std::sha
   else throw Error("invalid_wireless_operation","未知无线连接操作");
  }
  if(cancel&&*cancel)throw Error("cancelled","无线操作已取消");
- Process process(executable(),args);if(!secret.empty()){secret+='\n';if(!process.write(std::vector<uint8_t>(secret.begin(),secret.end())))throw Error("pair_failed","无法发送配对码");std::fill(secret.begin(),secret.end(),'\0');}process.close_input();
+ Process process(executable(),with_endpoint_args(args));if(!secret.empty()){secret+='\n';if(!process.write(std::vector<uint8_t>(secret.begin(),secret.end())))throw Error("pair_failed","无法发送配对码");std::fill(secret.begin(),secret.end(),'\0');}process.close_input();
  std::string output;std::vector<uint8_t>bytes;auto until=host_now_ns()+20000000000ULL;
  for(;;){if(cancel&&*cancel){process.terminate();throw Error("cancelled","无线操作已取消；已完成的系统配对可在手机无线调试设置中管理");}
   if(host_now_ns()>until){process.terminate();throw Error("wireless_timeout","无线操作超时，请检查网络、手机调试页面和端口");}

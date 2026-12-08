@@ -1,5 +1,6 @@
 #include "perfcat/helper.hpp"
 #include "perfcat/thermal_payload.hpp"
+#include "../c_agent/frame_stream.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -282,6 +283,14 @@ std::vector<std::uint8_t> hello(const Options& options) {
 }
 #include "source_workers.inc"
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--capabilities" && std::string_view(argv[2]) == "v1") {
+        std::cout << "{\"contract\":\"perfcat-helper-caps-v1\",\"protocol_version\":" << protocol_version
+                  << ",\"features\":[\"initial_baseline_ms\",\"frame_stream_v2\",\"power_proto\",\"window_filter_v1\"]}\n";
+        return 0;
+    }
+    if (argc >= 2 && std::string_view(argv[1]) == "--frame-stream") {
+        return pfcs_frame_stream_main(argc - 2, argv + 2);
+    }
     if (argc >= 2 && std::string_view(argv[1]) == "--frame-context") {
         std::vector<std::string_view> arguments;
         for (int i = 2; i < argc; ++i) arguments.emplace_back(argv[i]);
@@ -358,7 +367,7 @@ int main(int argc, char** argv) {
         if (!output_ok) request_stop(ExitReason::output_stalled);
         std::vector<std::uint8_t> input;
         input.reserve(header_size + 80);
-        SamplingSchedule schedule(options->metrics,options->period_ms,start);
+        SamplingSchedule schedule(options->metrics,options->period_ms,start,options->probe?0U:options->initial_baseline_ms);
         TerminalReadPlan terminal_plan(options->metrics);
         SourceWorkers workers(*options);bool probe_started=false;Sample probe_sample{};probe_sample.pid=options->pid;probe_sample.start_ticks=options->start_ticks;probe_sample.selected_mask=options->metrics;
         while (stop_reason.load() < 0) {

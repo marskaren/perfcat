@@ -88,21 +88,21 @@ void FrameTimelineJoin::enforce(json&annotations){
 }
 struct FrameTimelineStream::Impl {
  struct Capture {std::unique_ptr<AdbStream>stream,reader;std::unique_ptr<FrameTimelineDecoder>decoder;uint64_t began{},read_at{},offset{};std::string slot,file;};
- Adb adb;json target;std::string deployment,dir;std::deque<Capture>captures;FrameTimelineJoin join;bool stopped=false,cleaned=false;std::string error;uint64_t next_slot=0,retired=0,retired_displays=0,retired_targets=0,retired_losses=0;std::string retired_error;
- Impl(Adb a,json t,std::string d):adb(std::move(a)),target(std::move(t)),deployment(std::move(d)),dir("/data/local/tmp/perfcat/v1/"+deployment){validate_deployment(deployment);}
+ Adb adb;json target;std::string deployment,dir,server_host;uint16_t server_port=5037;std::deque<Capture>captures;FrameTimelineJoin join;bool stopped=false,cleaned=false;std::string error;uint64_t next_slot=0,retired=0,retired_displays=0,retired_targets=0,retired_losses=0;std::string retired_error;
+ Impl(Adb a,json t,std::string d,uint16_t port):adb(std::move(a)),target(std::move(t)),deployment(std::move(d)),dir("/data/local/tmp/perfcat/v1/"+deployment),server_host(adb.stream_host()),server_port(port?port:adb.stream_port()){validate_deployment(deployment);}
  void start(){auto slot="ft_"+dec(next_slot++);auto stem=dir+"/"+slot;auto file="/data/misc/perfetto-traces/perfcat_ft_"+deployment+"_"+slot+".pftrace";
   // Each child has a 60s system-enforced duration and an 8MiB file limit. Overlap rotations;
   // timestamp/token matching deduplicates their shared events. No global stop.
   auto child="cat /proc/$$/stat > "+stem+".stat; exec perfetto -c - -o "+file+" 2>"+stem+".err";
   auto script="printf '%b' "+quote(trace_config_shell())+" | sh -c "+quote(child);
-  Capture c;c.began=host_now_ns();c.slot=slot;c.file=file;c.decoder=std::make_unique<FrameTimelineDecoder>(number(target,"pid"));adb.check();adb.cost("frametimeline_starts");adb.cost("requests");c.stream=std::make_unique<AdbStream>(target.at("serial"),std::vector<std::string>{"sh","-c",script},2000,[this]{return adb.cancelled();});captures.push_back(std::move(c));
+  Capture c;c.began=host_now_ns();c.slot=slot;c.file=file;c.decoder=std::make_unique<FrameTimelineDecoder>(number(target,"pid"));adb.check();adb.cost("frametimeline_starts");adb.cost("requests");adb.cost("adb_smart_socket_requests");c.stream=std::make_unique<AdbStream>(target.at("serial"),std::vector<std::string>{"sh","-c",script},2000,[this]{return adb.cancelled();},server_port,server_host);captures.push_back(std::move(c));
  }
 };
-FrameTimelineStream::FrameTimelineStream(Adb adb,json t,std::string d):impl_(std::make_unique<Impl>(std::move(adb),std::move(t),std::move(d))){impl_->start();}
+FrameTimelineStream::FrameTimelineStream(Adb adb,json t,std::string d,uint16_t server_port):impl_(std::make_unique<Impl>(std::move(adb),std::move(t),std::move(d),server_port)){impl_->start();}
 FrameTimelineStream::~FrameTimelineStream(){try{stop();}catch(...){}}
 void FrameTimelineStream::pump(){auto&p=*impl_;if(p.stopped||!p.error.empty())return;try{if(!p.captures.empty()&&host_now_ns()-p.captures.back().began>=45000000000ULL){if(p.captures.size()>=3)throw Error("frametimeline_limit","FrameTimeline 旧会话未按时结束");p.start();}
  for(auto&c:p.captures){std::vector<uint8_t>b;while(c.stream->read(b,0)){};
-  if(!c.reader&&host_now_ns()-c.read_at>=250000000ULL){c.read_at=host_now_ns();auto script="if [ -f "+c.file+" ]; then tail -c +"+dec(c.offset+1)+" "+c.file+" 2>/dev/null; fi";p.adb.check();p.adb.cost("requests");c.reader=std::make_unique<AdbStream>(p.target.at("serial"),std::vector<std::string>{"sh","-c",script},1000,[&p]{return p.adb.cancelled();});}
+  if(!c.reader&&host_now_ns()-c.read_at>=250000000ULL){c.read_at=host_now_ns();auto script="if [ -f "+c.file+" ]; then tail -c +"+dec(c.offset+1)+" "+c.file+" 2>/dev/null; fi";p.adb.check();p.adb.cost("requests");p.adb.cost("adb_smart_socket_requests");c.reader=std::make_unique<AdbStream>(p.target.at("serial"),std::vector<std::string>{"sh","-c",script},1000,[&p]{return p.adb.cancelled();},p.server_port,p.server_host);}
   size_t total=0;if(c.reader){while(c.reader->read(b,0)){c.offset+=b.size();c.decoder->feed(b);total+=b.size();if(total>4*1024*1024||c.offset>9*1024*1024)throw Error("frametimeline_limit","FrameTimeline drain exceeded budget");}if(c.reader->exited())c.reader.reset();}
   if(c.stream->exited()&&host_now_ns()-c.began>2000000000ULL&&number(c.decoder->diagnostics(),"frame_packets")==0){auto message=p.adb.shell(p.target.at("serial"),{"cat",p.dir+"/"+c.slot+".err"},2000);p.error="FrameTimeline 未输出帧数据："+message.substr(0,700);}
  }
@@ -131,8 +131,23 @@ void FrameTimelineStream::annotate(json&raw){auto&p=*impl_;raw["jank_source"]=fr
  p.join.enforce(raw["jank_annotations"]);raw["frametimeline_diagnostics"]=diagnostics();
 }
 bool FrameTimelineStream::stop(){auto&p=*impl_;if(p.stopped)return p.cleaned;p.stopped=true;for(auto&c:p.captures)if(c.reader)c.reader->terminate();try{p.cleaned=cleanup_frametimeline(p.adb.cleanup_scope(),p.target.at("serial"),p.deployment);}catch(...){p.cleaned=false;}for(auto&c:p.captures)c.stream->terminate();return p.cleaned;}
-bool cleanup_frametimeline(const Adb&adb,const std::string&serial,const std::string&deployment){validate_deployment(deployment);const auto dir="/data/local/tmp/perfcat/v1/"+deployment;
- const auto script="dir="+dir+"; deployment="+deployment+";\n"+R"SH(
+bool cleanup_frametimeline(const Adb&adb,const std::string&serial,const std::string&deployment){validate_deployment(deployment);
+ const auto script="base=/data/local/tmp/perfcat/; base_p=${base%/}; v1=\"${base}v1\"; deployment="+deployment+"; dir=\"$v1/$deployment\"; ftdir=/data/misc/perfetto-traces/; ftdir_p=${ftdir%/};\n"+R"SH(
+# Ownership & symlink barrier: never follow symlinked deployment dirs, receipt
+# files, or trace directories (prevents cross-task signal or unlink).
+[ -L "$base_p" ] || [ -L "$v1" ] || [ -L "$dir" ] && exit 1
+if [ -e "$dir" ]; then
+ [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || exit 1
+ for f in "$dir"/ft_*.stat "$dir"/ft_*.err; do
+  [ -L "$f" ] && exit 1
+ done
+fi
+if [ -e "$ftdir_p" ] || [ -L "$ftdir_p" ]; then
+ [ ! -L "$ftdir_p" ] && [ -d "$ftdir_p" ] && [ -r "$ftdir_p" ] && [ -x "$ftdir_p" ] || exit 1
+ for t in "${ftdir}"perfcat_ft_"$deployment"_ft_*.pftrace; do
+  [ -L "$t" ] && exit 1
+ done
+fi
 # Linux stat field 22 follows the final parenthesis of comm (which can contain spaces).
 parse_stat(){
  case "$1" in "$pid ("*") "*) ;; *) return 1;; esac
@@ -156,6 +171,7 @@ probe(){
  [ ! -d "/proc/$pid" ]
 }
 load_owner(){
+ [ ! -L "$1" ] && [ -f "$1" ] || return 1
  IFS= read -r line < "$1" || return 1
  pid=${line%% *}
  case "$pid" in ''|*[!0-9]*|0) return 1;; esac
@@ -163,6 +179,7 @@ load_owner(){
  saved=$ticks
 }
 for f in "$dir"/ft_*.stat; do
+ [ -L "$f" ] && exit 1
  [ -f "$f" ] || continue
  load_owner "$f" && probe || exit 1
  [ "$alive" = yes ] || continue
@@ -178,6 +195,7 @@ done
 for attempt in 0 1 2 3 4 5 6 7 8 9 10; do
  pending=no
  for f in "$dir"/ft_*.stat; do
+  [ -L "$f" ] && exit 1
   [ -f "$f" ] || continue
   load_owner "$f" && probe || exit 1
   [ "$alive" = no ] || pending=yes
@@ -186,7 +204,31 @@ for attempt in 0 1 2 3 4 5 6 7 8 9 10; do
  [ "$attempt" != 10 ] || exit 1
  sleep 0.08
 done
-rm -f "$dir"/ft_*.stat "$dir"/ft_*.err /data/misc/perfetto-traces/perfcat_ft_"$deployment"_ft_*.pftrace
+# Even if .stat was lost, verify no live Perfetto writer in ps still writes this
+# deployment's external .pftrace before unlinking any trace file.
+ft_prefix="perfcat_ft_${deployment}_ft_"
+self=$$
+ps_out=$(ps -A -w -o PID,ARGS 2>/dev/null) || exit 1
+printf '%s\n' "$ps_out" | {
+ set -f
+ hdr=0; rows=0; bad=0; writer_alive=0
+ while IFS= read -r line; do
+  set -- $line; [ "$#" -eq 0 ] && continue
+  if [ "$1" = PID ]; then hdr=1; continue; fi
+  case "$1" in *[!0-9]*|'') bad=1; break;; esac
+  [ "$#" -ge 2 ] || { bad=1; break; }
+  rows=$((rows+1))
+  [ "$1" = "$self" ] && continue
+  case "$line" in *"$ft_prefix"*)
+   case "$2" in perfetto|/system/bin/perfetto|sh|/system/bin/sh|*/sh) writer_alive=1; break;; esac
+  ;; esac
+ done
+ [ "$bad" -eq 0 ] && [ "$hdr" -eq 1 ] && [ "$rows" -gt 0 ] && [ "$writer_alive" -eq 0 ]
+} || exit 1
+rm -f "${ftdir}"perfcat_ft_"$deployment"_ft_*.pftrace
+for t in "${ftdir}"perfcat_ft_"$deployment"_ft_*.pftrace; do if [ -e "$t" ] || [ -L "$t" ]; then exit 1; fi; done
+rm -f "$dir"/ft_*.err "$dir"/ft_*.stat
+for f in "$dir"/ft_*.stat "$dir"/ft_*.err; do if [ -e "$f" ] || [ -L "$f" ]; then exit 1; fi; done
 )SH";
  adb.shell(serial,{"sh","-c",quote(script)},2000);return true;
 }

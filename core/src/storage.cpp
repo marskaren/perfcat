@@ -23,6 +23,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 namespace perfcat {
@@ -45,8 +46,37 @@ CREATE INDEX frame_batches_end ON frame_batches(end_ns);
 CREATE INDEX frame_batches_span ON frame_batches(end_ns-begin_ns);
 PRAGMA user_version=2;)SQL";if(version==1){auto from=sql.find(",tool_jank INTEGER");auto to=sql.find("); CREATE INDEX",from);sql.erase(from,to-from);sql.replace(sql.find("user_version=2"),14,"user_version=1");}exec(db,sql.c_str());}
 #include "storage_insert.inc"
-Storage::Storage(fs::path root):root_(std::move(root)){fs::create_directories(root_/"records");catalog_=open(root_/"history.sqlite");exec(catalog_,"CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS operations(instance TEXT NOT NULL,id TEXT NOT NULL,json TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(instance,id)); CREATE TABLE IF NOT EXISTS maintenance_jobs(id TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS import_publications(job_id TEXT PRIMARY KEY,record_id TEXT NOT NULL);");recover();}
-Storage::~Storage(){if(active_)sqlite3_close(active_);if(catalog_)sqlite3_close(catalog_);}
+void Storage::release_data_lock(){
+#ifdef _WIN32
+ if(data_lock_){CloseHandle(static_cast<HANDLE>(data_lock_));data_lock_=nullptr;}
+#else
+ if(data_lock_>=0){::close(data_lock_);data_lock_=-1;}
+#endif
+}
+Storage::Storage(fs::path root):root_(std::move(root)){
+ fs::create_directories(root_/"records");
+ const auto lock_path=root_/".perfcat-core.lock";
+#ifdef _WIN32
+ HANDLE h=CreateFileW(lock_path.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+ if(h==INVALID_HANDLE_VALUE)throw Error("data_dir_locked","数据目录正被另一个 PerfCat 采集核心占用，禁止并发恢复或写入");
+ data_lock_=h;
+#else
+ int fd=::open(lock_path.c_str(),O_RDWR|O_CREAT,0600);
+ if(fd<0||::flock(fd,LOCK_EX|LOCK_NB)!=0){if(fd>=0)::close(fd);throw Error("data_dir_locked","数据目录正被另一个 PerfCat 采集核心占用，禁止并发恢复或写入");}
+ data_lock_=fd;
+#endif
+ try{
+  catalog_=open(root_/"history.sqlite");
+  exec(catalog_,"CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS operations(instance TEXT NOT NULL,id TEXT NOT NULL,json TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(instance,id)); CREATE TABLE IF NOT EXISTS maintenance_jobs(id TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS import_publications(job_id TEXT PRIMARY KEY,record_id TEXT NOT NULL);");
+  recover();
+ }catch(...){
+  if(active_){sqlite3_close(active_);active_=nullptr;}
+  if(catalog_){sqlite3_close(catalog_);catalog_=nullptr;}
+  release_data_lock();
+  throw;
+ }
+}
+Storage::~Storage(){if(active_)sqlite3_close(active_);if(catalog_)sqlite3_close(catalog_);release_data_lock();}
 static json catalog_state(const json& r){
  return {r.at("id"),r.value("lifecycle",""),r.value("integrity",""),r.value("persistence",""),r.value("stop_reason",json(nullptr)),r.value("metadata_revision",json(nullptr)),r.value("current_conditions",json(nullptr))};
 }
@@ -67,13 +97,34 @@ void Storage::begin(json&r){if(active_)throw Error("writer_busy","已有测试�
  }
 }
 void Storage::update(const json&r){auto stamped=r;if(active_&&r.value("id","")==active_id_){stamped["persisted_watermark"]=watermark_;store_meta(active_,stamped);}catalog_record(stamped);}
-json Storage::confirm_cleanup(const std::string&id,const std::string&task){
+json Storage::confirm_cleanup(const std::string&id,const std::string&task,bool all_op_deployments_confirmed){
  auto r=record(id);if(r.value("lifecycle","")!="ended")throw Error("record_active","清理回执只能独立更新已结束记录");
  if(!r.contains("cleanup_tasks")||!r["cleanup_tasks"].contains(task))throw Error("cleanup_identity","清理回执不属于该记录");
+ const bool already_task_confirmed=r["cleanup_tasks"][task]=="confirmed";
  r["cleanup_tasks"][task]="confirmed";std::string state="confirmed";
  for(auto&item:r["cleanup_tasks"].items()){if(item.value()=="unconfirmed"){state="unconfirmed";break;}if(item.value()=="pending")state="pending";}
+ if(state=="confirmed"&&!all_op_deployments_confirmed)state="unconfirmed";
+ if(already_task_confirmed&&r.value("cleanup","")==state)return r;
  r["cleanup"]=state;r["metadata_revision"]=dec(number(r,"metadata_revision")+1);
  Db d(record_path(r)/"session.sqlite",false);store_meta(d.p,r);catalog_record(r);return r;
+}
+std::optional<json> Storage::confirm_record_cleanup_if_applicable(const std::string&id,const std::string&task,bool all_op_deployments_confirmed){
+ if(!safe_id(id))return std::nullopt;
+ json r;
+ try{r=record(id);}catch(const Error&){return std::nullopt;}
+ if(r.value("lifecycle","")!="ended")return std::nullopt;
+ if(r.contains("cleanup_tasks")&&r["cleanup_tasks"].is_object()&&r["cleanup_tasks"].contains(task)){
+  return confirm_cleanup(id,task,all_op_deployments_confirmed);
+ }
+ if(r.value("cleanup","")!="confirmed"&&all_op_deployments_confirmed){
+  if(!r.contains("cleanup_tasks")||!r["cleanup_tasks"].is_object())r["cleanup_tasks"]=json::object();
+  r["cleanup_tasks"][task]="confirmed";
+  std::string state="confirmed";
+  for(auto&item:r["cleanup_tasks"].items()){if(item.value()=="unconfirmed"){state="unconfirmed";break;}if(item.value()=="pending")state="pending";}
+  r["cleanup"]=state;r["metadata_revision"]=dec(number(r,"metadata_revision")+1);
+  Db d(record_path(r)/"session.sqlite",false);store_meta(d.p,r);catalog_record(r);return r;
+ }
+ return std::nullopt;
 }
 #include "storage_append.inc"
 void Storage::marker(const json&m){if(!active_)throw Error("writer_closed","记录已封存");Stmt q(active_,"INSERT INTO markers(id,host_ns,json) VALUES(?1,?2,?3)");q.bind(1,m.at("id").get<std::string>());q.bind(2,static_cast<int64_t>(number(m,"host_time_ns")));q.bind(3,m.dump());q.step();}
@@ -81,24 +132,143 @@ void Storage::marker_with_conditions(const json&m,const json&r){if(!active_)thro
 void Storage::seal(json&r){if(!active_)return;r["persisted_watermark"]=watermark_;r["sealed_data_revision"]="1";store_meta(active_,r);exec(active_,"PRAGMA wal_checkpoint(TRUNCATE)");sqlite3_close(active_);active_=nullptr;active_id_.clear();blocks_.reset();catalog_record(r);}
 void Storage::recover(){
  recover_maintenance();
- std::vector<fs::directory_entry>directories;for(auto&e:fs::directory_iterator(root_/"records"))directories.push_back(e);
- {Stmt q(catalog_,"SELECT json FROM records WHERE json_extract(json,'$.lifecycle')!='ended'");while(q.step()==SQLITE_ROW)try{auto r=json::parse(q.str(0));auto path=record_path(r);if(path.parent_path()!=fs::absolute(root_/"records").lexically_normal()&&fs::exists(path))directories.emplace_back(path);}catch(const std::exception&) {}}
+ std::vector<fs::directory_entry>directories;std::set<std::string>seen_dirs;
+ struct OwnedOpDir {std::string instance,op_id,record_id;json state;};
+ std::map<std::string,OwnedOpDir> op_dirs;
+ auto add_dir=[&](const fs::path&p){
+  const auto norm=utf8_path(fs::absolute(p).lexically_normal());
+  if(seen_dirs.insert(norm).second&&fs::exists(p))directories.emplace_back(p);
+ };
+ for(auto&e:fs::directory_iterator(root_/"records"))add_dir(e.path());
+ {Stmt q(catalog_,"SELECT json FROM records WHERE json_extract(json,'$.lifecycle')!='ended'");while(q.step()==SQLITE_ROW)try{auto r=json::parse(q.str(0));add_dir(record_path(r));}catch(const std::exception&) {}}
+ {Stmt q(catalog_,"SELECT instance,id,json FROM operations WHERE json_extract(json,'$.data_path') IS NOT NULL");while(q.step()==SQLITE_ROW)try{auto op=json::parse(q.str(2));if(op["data_path"].is_string()&&!op["data_path"].get<std::string>().empty()){const auto p=from_utf8(op["data_path"].get<std::string>());add_dir(p);const auto rec_id=op.contains("record_id")&&op["record_id"].is_string()?op["record_id"].get<std::string>():(op.contains("session_id")&&op["session_id"].is_string()?op["session_id"].get<std::string>():std::string());if(!rec_id.empty())op_dirs[utf8_path(fs::absolute(p).lexically_normal())]={q.str(0),q.str(1),rec_id,std::move(op)};}}catch(const std::exception&) {}}
+ auto reclaim_half_init=[&](const fs::path&dir,const std::string&norm,const std::string&directory_id){
+  auto it=op_dirs.find(norm);
+  if(it==op_dirs.end()||it->second.record_id!=directory_id)return;
+  if(fs::exists(dir/"import-publication.json"))return;
+  try{(void)record(directory_id);return;}catch(const Error&){}
+  std::error_code ec;
+  for(auto entry:{"session.sqlite-wal","session.sqlite-shm","session.sqlite"})fs::remove(dir/entry,ec);
+  fs::remove(dir/"blocks",ec);
+  fs::remove(dir,ec);
+  std::error_code ex_ec;
+  const bool still_exists=fs::exists(dir,ex_ec);
+  const bool removed=!ex_ec&&!still_exists;
+  auto&owned=it->second;
+  owned.state["status"]="failed";owned.state["phase"]="interrupted";owned.state["reason"]="core_interrupted";
+  owned.state["recovered_at_utc"]=utc_timestamp();
+  if(removed){owned.state["session_id"]=nullptr;owned.state["record_id"]=nullptr;owned.state["data_path"]=nullptr;}
+  if(owned.state.value("cleanup","")!="confirmed")owned.state["cleanup"]="unconfirmed";
+  save_operation(owned.instance,owned.op_id,owned.state);
+ };
  for(auto&e:directories){
   const auto directory_id=utf8_path(e.path().filename());
-  if(!safe_id(directory_id)||!e.is_directory()||fs::is_symlink(e.symlink_status())||!fs::exists(e.path()/"session.sqlite"))continue;
+  const auto norm=utf8_path(fs::absolute(e.path()).lexically_normal());
+  if(!safe_id(directory_id)||!e.is_directory()||fs::is_symlink(e.symlink_status()))continue;
+  if(!fs::exists(e.path()/"session.sqlite")){reclaim_half_init(e.path(),norm,directory_id);continue;}
+  bool missing_metadata=false;
   try{
    std::optional<json> current;try{current=record(directory_id);}catch(const Error&){}
    if(fs::exists(e.path()/"import-publication.json")&&!current)continue;
    if(current&&(current->value("maintenance_state","")=="deleting"||fs::absolute(from_utf8(current->value("data_path",utf8_path(e.path())))).lexically_normal()!=fs::absolute(e.path()).lexically_normal()))continue;
-   Db d(e.path()/"session.sqlite",false);Stmt q(d.p,"SELECT json FROM metadata WHERE id=1");if(q.step()!=SQLITE_ROW)continue;
-   auto r=json::parse(q.str(0));if(r.value("id","")!=directory_id)continue;
-   if(r.value("lifecycle","")!="ended"){
-    try{auto manifest_path=e.path()/"attachments/manifest.json";if(fs::exists(manifest_path)&&fs::file_size(manifest_path)<=4*1024*1024){local_tree_path(manifest_path);std::ifstream input(manifest_path,std::ios::binary);auto manifest=json::parse(input);manifest["status"]="interrupted";manifest["interrupted_tail"]="仅承认已登记并通过校验的附件；未登记尾部可能不完整";r["attachment_manifest"]=manifest;}}catch(const std::exception&error){r["attachment_recovery_error"]=error.what();}
-    r["lifecycle"]="ended";r["settlement"]="interrupted";r["persistence"]="recovered_partial";r["integrity"]="uncertain";r["stop_reason"]="core_interrupted";r["cleanup"]="unconfirmed";r["sealed_data_revision"]="1";
-    Stmt n(d.p,"SELECT COUNT(*),MAX(host_ns) FROM samples");if(n.step()==SQLITE_ROW){r["sample_count"]=sqlite3_column_int64(n.p,0);r["end_host_ns"]=dec(sqlite3_column_int64(n.p,1));}store_meta(d.p,r);
-   }else if(current&&current->value("lifecycle","")=="ended")r=*current;
-   catalog_record(r);
+   Db d(e.path()/"session.sqlite",false);
+   bool has_meta_table=false;
+   {Stmt mt(d.p,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata'");has_meta_table=(mt.step()==SQLITE_ROW);}
+   if(!has_meta_table){missing_metadata=true;}
+   else{
+    Stmt q(d.p,"SELECT json FROM metadata WHERE id=1");
+    if(q.step()!=SQLITE_ROW){missing_metadata=true;}
+    else{
+     auto r=json::parse(q.str(0));if(r.value("id","")!=directory_id)continue;
+     if(r.value("lifecycle","")!="ended"){
+      try{auto manifest_path=e.path()/"attachments/manifest.json";if(fs::exists(manifest_path)&&fs::file_size(manifest_path)<=4*1024*1024){local_tree_path(manifest_path);std::ifstream input(manifest_path,std::ios::binary);auto manifest=json::parse(input);manifest["status"]="interrupted";manifest["interrupted_tail"]="仅承认已登记并通过校验的附件；未登记尾部可能不完整";r["attachment_manifest"]=manifest;}}catch(const std::exception&error){r["attachment_recovery_error"]=error.what();}
+      r["lifecycle"]="ended";r["settlement"]="interrupted";r["persistence"]="recovered_partial";r["integrity"]="uncertain";r["stop_reason"]="core_interrupted";r["cleanup"]="unconfirmed";r["sealed_data_revision"]="1";
+      uint64_t wm_seq=0;std::string wm_sha;bool has_wm_table=false;
+      {Stmt wt(d.p,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='committed_watermark'");has_wm_table=(wt.step()==SQLITE_ROW);}
+      if(has_wm_table){
+       Stmt w(d.p,"SELECT sequence,sha256 FROM committed_watermark WHERE id=1");
+       if(w.step()==SQLITE_ROW){wm_seq=static_cast<uint64_t>(sqlite3_column_int64(w.p,0));wm_sha=w.str(1);}
+       r["persisted_watermark"]={{"sequence",dec(wm_seq)},{"sha256",wm_sha}};
+       Stmt n(d.p,"SELECT COUNT(*),COALESCE(MAX(host_ns),0) FROM samples WHERE sequence<=?1");n.bind(1,static_cast<int64_t>(wm_seq));
+       if(n.step()==SQLITE_ROW){r["sample_count"]=sqlite3_column_int64(n.p,0);r["end_host_ns"]=dec(sqlite3_column_int64(n.p,1));}
+      }else{
+       Stmt n(d.p,"SELECT COUNT(*),COALESCE(MAX(host_ns),0) FROM samples");
+       if(n.step()==SQLITE_ROW){r["sample_count"]=sqlite3_column_int64(n.p,0);r["end_host_ns"]=dec(sqlite3_column_int64(n.p,1));}
+      }
+      const bool measurement_started=r.value("measurement_started",!r["actual_start_host_ns"].is_null());
+      if(!measurement_started){
+       r["measurement_started"]=false;
+       r["preparation_sample_count"]=r["sample_count"];
+       uint64_t end_ns=number(r,"end_host_ns");
+       if(!end_ns){end_ns=number(r,"requested_start_host_ns");r["end_host_ns"]=dec(end_ns);}
+       r["actual_start_host_ns"]=dec(end_ns);
+      }
+      store_meta(d.p,r);
+     }else if(current&&current->value("lifecycle","")=="ended")r=*current;
+     catalog_record(r);
+    }
+   }
   }catch(const std::exception&){/* Corrupt or unpublished records are not presented as healthy. */}
+  if(missing_metadata)reclaim_half_init(e.path(),norm,directory_id);
+ }
+ // Reconcile crash-split cleanup receipts per verified formal task_key ONLY when
+ // every source/deployment detail in operations is confirmed/not_required. Legacy
+ // operations that only recorded sources.<group>.probe_cleanup without a
+ // formal task_key or attempt (i.e. prepare_<uuid> probe receipts) MUST NOT confirm
+ // unrelated formal session cleanup_tasks.
+ {
+  struct ReconcileTarget { std::string rec_id; std::set<std::string> confirmed_keys; };
+  std::vector<ReconcileTarget> reconcile_targets;
+  Stmt q(catalog_,"SELECT json FROM operations WHERE json_extract(json,'$.cleanup')='confirmed'");
+  while(q.step()==SQLITE_ROW)try{
+   auto op=json::parse(q.str(0));
+   bool all_details_clean=true;
+   std::set<std::string> confirmed_keys;
+   auto inspect_map=[&](const json&m){
+    if(!m.is_object())return;
+    for(const auto&[k,st]:m.items())if(st.is_object()){
+     const auto s=st.value("probe_cleanup","not_required");
+     if(s!="confirmed"&&s!="not_required"){all_details_clean=false;return;}
+     if(s=="confirmed"){
+      std::string tk=st.contains("task_key")&&st["task_key"].is_string()?st["task_key"].get<std::string>():std::string();
+      if(tk.empty()&&st.contains("generation")&&st["generation"].is_string()&&st.contains("attempt")&&st["attempt"].is_string()){
+       const auto gen=st["generation"].get<std::string>(),att=st["attempt"].get<std::string>();
+       const auto grp=st.value("group",k);
+       if(!gen.empty()&&!att.empty()&&!grp.empty())tk=gen+"/"+grp+"_a"+att;
+      }
+      if(!tk.empty())confirmed_keys.insert(std::move(tk));
+     }
+    }
+   };
+   if(op.contains("sources"))inspect_map(op["sources"]);
+   if(all_details_clean&&op.contains("deployments"))inspect_map(op["deployments"]);
+   if(!all_details_clean||confirmed_keys.empty())continue;
+   const auto rec_id=op.contains("record_id")&&op["record_id"].is_string()?op["record_id"].get<std::string>():(op.contains("session_id")&&op["session_id"].is_string()?op["session_id"].get<std::string>():std::string());
+   if(!rec_id.empty())reconcile_targets.push_back({rec_id,std::move(confirmed_keys)});
+  }catch(const std::exception&){}
+  for(const auto&target:reconcile_targets)try{
+   auto r=record(target.rec_id);
+   if(r.value("lifecycle","")!="ended"||r.value("cleanup","")=="confirmed")continue;
+   if(!r.contains("cleanup_tasks")||!r["cleanup_tasks"].is_object()||r["cleanup_tasks"].empty())continue;
+   bool matched=false,tasks_changed=false;
+   for(auto&item:r["cleanup_tasks"].items()){
+    if(target.confirmed_keys.contains(item.key())){
+     matched=true;
+     if(item.value()=="pending"||item.value()=="unconfirmed"){item.value()="confirmed";tasks_changed=true;}
+    }
+   }
+   if(!matched)continue;
+   std::string next_cleanup="confirmed";
+   for(const auto&item:r["cleanup_tasks"].items()){
+    if(item.value()=="unconfirmed"){next_cleanup="unconfirmed";break;}
+    if(item.value()=="pending")next_cleanup="pending";
+   }
+   if(!tasks_changed&&next_cleanup==r.value("cleanup",""))continue;
+   r["cleanup"]=next_cleanup;r["metadata_revision"]=dec(number(r,"metadata_revision")+1);
+   auto db_path=record_path(r)/"session.sqlite";
+   if(fs::exists(db_path)){Db d(db_path,false);store_meta(d.p,r);}
+   catalog_record(r);
+  }catch(const std::exception&){}
  }
 }
 json Storage::history(size_t offset,size_t limit,const std::string&query,const json&filters){
@@ -125,16 +295,75 @@ void Storage::interrupt_start_operations(){
  // a measurement origin or a completed_host_ns timestamp.
  std::vector<std::tuple<std::string,std::string,json>> interrupted;
  {Stmt q(catalog_,"SELECT instance,id,json FROM operations WHERE json_extract(json,'$.status') IN ('accepted','preparing','cancelling')");
-  while(q.step()==SQLITE_ROW){auto state=json::parse(q.str(2));state["status"]="failed";state["phase"]="interrupted";state["reason"]="core_interrupted";state["recovered_at_utc"]=utc_timestamp();state["cleanup"]="unconfirmed";interrupted.emplace_back(q.str(0),q.str(1),std::move(state));}}
+  while(q.step()==SQLITE_ROW){
+   auto state=json::parse(q.str(2));
+   const auto rec_id=state.contains("record_id")&&state["record_id"].is_string()?state["record_id"].get<std::string>():(state.contains("session_id")&&state["session_id"].is_string()?state["session_id"].get<std::string>():std::string());
+   bool barrier_committed=false;json committed_rec;
+   if(!rec_id.empty()){
+    try{committed_rec=record(rec_id);barrier_committed=committed_rec.value("measurement_started",false);}catch(const Error&){}
+   }
+   if(barrier_committed){
+    // Crash occurred AFTER session.sqlite committed measurement_started=true and
+    // BEFORE operations.status="started" was written -> reconcile to "started".
+    state["status"]="started";state["phase"]="ready";
+    if(!state.contains("completed_host_ns")&&committed_rec.contains("actual_start_host_ns")&&committed_rec["actual_start_host_ns"].is_string())
+     state["completed_host_ns"]=committed_rec["actual_start_host_ns"];
+    state["recovered_at_utc"]=utc_timestamp();
+    if(state.value("cleanup","")!="confirmed")state["cleanup"]="unconfirmed";
+   }else{
+    state["status"]="failed";state["phase"]="interrupted";state["reason"]="core_interrupted";state["recovered_at_utc"]=utc_timestamp();state["cleanup"]="unconfirmed";
+   }
+   interrupted.emplace_back(q.str(0),q.str(1),std::move(state));
+  }}
+ // Also reconcile cross-DB barrier crashes where operations marked 'started'
+ // before session.sqlite committed measurement_started=true.
+ {Stmt q(catalog_,"SELECT instance,id,json FROM operations WHERE json_extract(json,'$.status')='started'");
+  while(q.step()==SQLITE_ROW){
+   auto state=json::parse(q.str(2));
+   const auto rec_id=state.contains("record_id")&&state["record_id"].is_string()?state["record_id"].get<std::string>():(state.contains("session_id")&&state["session_id"].is_string()?state["session_id"].get<std::string>():std::string());
+   if(rec_id.empty())continue;
+   try{
+    auto rec=record(rec_id);
+    if(rec.value("lifecycle","")=="ended"&&rec.value("stop_reason","")=="core_interrupted"&&rec.value("measurement_started",true)==false){
+     state["status"]="failed";state["phase"]="interrupted";state["reason"]="core_interrupted";state["recovered_at_utc"]=utc_timestamp();
+     if(state.value("cleanup","")!="confirmed")state["cleanup"]="unconfirmed";
+     interrupted.emplace_back(q.str(0),q.str(1),std::move(state));
+    }
+   }catch(const Error&){}
+  }}
  for(auto&[instance,operation,state]:interrupted)save_operation(instance,operation,state);
 }
 std::optional<json> Storage::operation(const std::string&i,const std::string&o){Stmt q(catalog_,"SELECT json FROM operations WHERE instance=?1 AND id=?2");q.bind(1,i);q.bind(2,o);if(q.step()==SQLITE_ROW)return json::parse(q.str(0));return std::nullopt;}
 json Storage::pending_operation_cleanup(){
- json result=json::array();Stmt q(catalog_,"SELECT instance,id,json FROM operations WHERE EXISTS (SELECT 1 FROM json_each(operations.json,'$.sources') WHERE json_extract(value,'$.probe_cleanup') IN ('pending','unconfirmed'))");
- while(q.step()==SQLITE_ROW){auto state=json::parse(q.str(2));for(auto&[source,details]:state.at("sources").items()){
-  auto cleanup=details.value("probe_cleanup","");if(cleanup!="pending"&&cleanup!="unconfirmed")continue;
-  if(!details.contains("deployment")||!details.contains("serial"))continue;
-  result.push_back({{"instance",q.str(0)},{"operation",q.str(1)},{"source",source},{"deployment",details.at("deployment")},{"serial",details.at("serial")},{"generation",details.value("generation",std::string("0"))}});
- }}return result;
+ json result=json::array();std::set<std::string>seen;
+ Stmt q(catalog_,"SELECT instance,id,json FROM operations WHERE EXISTS (SELECT 1 FROM json_each(operations.json,'$.sources') WHERE json_extract(value,'$.probe_cleanup') IN ('pending','unconfirmed')) OR EXISTS (SELECT 1 FROM json_each(operations.json,'$.deployments') WHERE json_extract(value,'$.probe_cleanup') IN ('pending','unconfirmed'))");
+ auto collect=[&](const std::string&inst,const std::string&op_id,const std::string&fallback_source,const json&state,const json&details){
+  if(!details.is_object())return;
+  auto cleanup=details.value("probe_cleanup","");if(cleanup!="pending"&&cleanup!="unconfirmed")return;
+  if(!details.contains("deployment")||!details.contains("serial"))return;
+  const auto dep=details.at("deployment").get<std::string>();
+  if(!seen.insert(dep).second)return;
+  const auto src=details.value("group",fallback_source);
+  const auto gen=details.value("generation",std::string("0"));
+  const auto attempt=details.value("attempt",std::string(""));
+  const auto task_key=details.value("task_key",!attempt.empty()?(gen+"/"+src+"_a"+attempt):(gen+"/"+src));
+  const auto rec_id=state.contains("record_id")&&state["record_id"].is_string()?state["record_id"].get<std::string>():(state.contains("session_id")&&state["session_id"].is_string()?state["session_id"].get<std::string>():std::string());
+  bool expect_ft=details.value("expect_frametimeline",false);
+  if(!details.contains("expect_frametimeline")&&src=="frame"&&details.contains("metrics")&&details["metrics"].is_array()){
+   for(const auto&m:details["metrics"])if(m=="system_jank"){expect_ft=true;break;}
+  }
+  result.push_back({{"instance",inst},{"operation",op_id},{"record_id",rec_id},{"source",src},{"task_key",task_key},{"attempt",attempt},{"deployment",dep},{"serial",details.at("serial")},{"boot_id",details.value("boot_id",std::string())},{"hardware_serial",details.value("hardware_serial",std::string())},{"generation",gen},{"expect_frametimeline",expect_ft}});
+ };
+ while(q.step()==SQLITE_ROW){
+  auto state=json::parse(q.str(2));
+  const auto inst=q.str(0),op_id=q.str(1);
+  if(state.contains("deployments")&&state["deployments"].is_object()){
+   for(auto&[key,details]:state["deployments"].items())collect(inst,op_id,key,state,details);
+  }
+  if(state.contains("sources")&&state["sources"].is_object()){
+   for(auto&[source,details]:state["sources"].items())collect(inst,op_id,source,state,details);
+  }
+ }
+ return result;
 }
 }

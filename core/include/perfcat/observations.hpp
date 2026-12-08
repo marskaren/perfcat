@@ -96,9 +96,66 @@ inline json target_screen_on(const std::string&power){
  }
  return observed?json(*observed):json(nullptr);
 }
+inline json target_screen_on_proto(const std::string&bytes){
+ // Strictly parse AOSP PowerManagerServiceDumpProto top-level field 3 (wakefulness).
+ // Wakefulness enum: 0=ASLEEP, 1=AWAKE, 2=DREAMING, 3=DOZING.
+ // Never use field 5 (is_powered). Missing/wrong wire type/unknown enum/conflicting
+ // duplicate/malformed bytes return nullptr so callers fall back to text dumpsys power.
+ constexpr size_t max_bytes=256*1024;
+ if(bytes.empty()||bytes.size()>max_bytes)return nullptr;
+ const auto*data=reinterpret_cast<const uint8_t*>(bytes.data());
+ const size_t len=bytes.size();
+ auto read_varint=[&](size_t&at,uint64_t&val)->bool{
+  val=0;
+  for(unsigned shift=0;shift<70;shift+=7){
+   if(at>=len)return false;
+   const uint8_t b=data[at++];
+   if(shift==63&&b>1)return false;
+   val|=uint64_t(b&0x7fu)<<shift;
+   if(!(b&0x80u))return true;
+  }
+  return false;
+ };
+ std::optional<uint64_t> observed_enum;
+ size_t pos=0,field_count=0;
+ while(pos<len){
+  if(++field_count>65536)return nullptr;
+  uint64_t tag=0;
+  if(!read_varint(pos,tag)||tag<8||(tag>>3)>0x1fffffffULL)return nullptr;
+  const uint32_t fid=static_cast<uint32_t>(tag>>3);
+  const uint32_t wire=static_cast<uint32_t>(tag&7ULL);
+  if(wire==0){
+   uint64_t val=0;
+   if(!read_varint(pos,val))return nullptr;
+   if(fid==3){
+    if(val>3)return nullptr;
+    if(observed_enum&&*observed_enum!=val)return nullptr;
+    observed_enum=val;
+   }
+  }else if(wire==1){
+   if(fid==3||len-pos<8)return nullptr;
+   pos+=8;
+  }else if(wire==2){
+   if(fid==3)return nullptr;
+   uint64_t slen=0;
+   if(!read_varint(pos,slen)||slen>len-pos)return nullptr;
+   pos+=static_cast<size_t>(slen);
+  }else if(wire==5){
+   if(fid==3||len-pos<4)return nullptr;
+   pos+=4;
+  }else{
+   return nullptr;
+  }
+ }
+ if(!observed_enum)return nullptr;
+ return json(*observed_enum==1||*observed_enum==2);
+}
 inline json frame_context_conditions(const std::map<std::string,std::string>& context,const json& target,uint64_t begin){
  const auto value=[&](const std::string& name)->const std::string&{static const std::string empty;auto it=context.find(name);return it==context.end()?empty:it->second;};
- json facts={{"foreground",target_foreground(value("activity"),target.at("package"))},{"screen_on",target_screen_on(value("power"))},{"process_alive",nullptr},{"evidence","adb_read_only_conditions_v1"},{"observed_host_ns",dec(begin)}};
+ json screen_on=nullptr;
+ if(context.contains("power_proto")&&!context.contains("power_proto:error"))screen_on=target_screen_on_proto(value("power_proto"));
+ if(screen_on.is_null()&&context.contains("power")&&!context.contains("power:error"))screen_on=target_screen_on(value("power"));
+ json facts={{"foreground",target_foreground(value("activity"),target.at("package"))},{"screen_on",screen_on},{"process_alive",nullptr},{"evidence","adb_read_only_conditions_v1"},{"observed_host_ns",dec(begin)}};
  const auto& stat=value("process");
  auto end=stat.rfind(')');
  if(end!=std::string::npos && end+2<=stat.size()){

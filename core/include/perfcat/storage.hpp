@@ -13,9 +13,15 @@ namespace report {struct Dataset;}
 class Storage {
  friend struct StorageTestAccess;
  fs::path root_;
+#ifdef _WIN32
+ void* data_lock_{};
+#else
+ int data_lock_{-1};
+#endif
  sqlite3* catalog_{};
  sqlite3* active_{};
  std::string active_id_;
+ void release_data_lock();
  std::unique_ptr<RawBlockStore>blocks_;json watermark_=json::object();
  std::mutex timeline_mutex_;
  std::mutex summary_cache_mutex_;std::map<std::string,json>summary_cache_;
@@ -35,7 +41,8 @@ public:
  json watermark()const{return watermark_;}
  void begin(json& record);
  void update(const json& record);
- json confirm_cleanup(const std::string&id,const std::string&task);
+ json confirm_cleanup(const std::string&id,const std::string&task,bool all_op_deployments_confirmed=true);
+ std::optional<json> confirm_record_cleanup_if_applicable(const std::string&id,const std::string&task,bool all_op_deployments_confirmed=false);
  void append(const json& sample,const json*marker_row=nullptr,const json*record_snapshot=nullptr);
  void marker(const json& marker);
  void marker_with_conditions(const json&marker,const json&record);
