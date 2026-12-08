@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.25)
+project(perfcat_report_analysis VERSION 1.0.0 LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_library(perfcat-report-analysis STATIC
+    ../src/report_selection.cpp ../src/report_sha256.cpp ../src/report_analysis.cpp ../src/report_frames.cpp)
+target_include_directories(perfcat-report-analysis PUBLIC ../include ../vendor)
+add_library(perfcat-report-samples STATIC ../src/power.cpp ../src/sample_statistics.cpp ../src/quality.cpp ../src/comparison.cpp ../src/report_dataset.cpp ../src/report_projection.cpp ../src/report_comparison.cpp ../src/report_index.cpp)
+target_link_libraries(perfcat-report-samples PUBLIC perfcat-report-analysis)
+if(MSVC)
+    target_compile_options(perfcat-report-analysis PUBLIC /utf-8 /EHsc)
+endif()
+if(EMSCRIPTEN)
+    add_executable(report-analysis ../src/report_analysis_abi.cpp)
+    target_link_libraries(report-analysis PRIVATE perfcat-report-samples)
+    target_compile_options(perfcat-report-analysis PRIVATE -fexceptions)
+    target_compile_options(perfcat-report-samples PRIVATE -fexceptions)
+    target_compile_options(report-analysis PRIVATE -fexceptions)
+    target_link_options(report-analysis PRIVATE
+        -fexceptions -sDISABLE_EXCEPTION_CATCHING=0 -sMODULARIZE=1 -sEXPORT_NAME=PerfCatAnalysis
+        -sENVIRONMENT=worker,node -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=16777216
+        -sMEMORY_GROWTH_LINEAR_STEP=16777216
+        -sMAXIMUM_MEMORY=2147483648 -sSTACK_SIZE=1048576 -sFILESYSTEM=0
+        "-sEXPORTED_FUNCTIONS=['_ra_open','_ra_column','_ra_seal','_ra_begin','_ra_row_columns','_ra_row_begin','_ra_step','_ra_cancel','_ra_close','_ra_result','_ra_dataset_open','_ra_dataset_column','_ra_dataset_seal','_ra_dataset_seal_step','_ra_dataset_commit','_ra_project_begin','_ra_project_step','_ra_compare','_malloc','_free']"
+        "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8']")
+else()
+    add_executable(perfcat-report-analysis-cli ../tests/report_analysis_cli.cpp)
+    target_link_libraries(perfcat-report-analysis-cli PRIVATE perfcat-report-analysis)
+    add_executable(perfcat-report-sample-cli ../tests/report_sample_cli.cpp)
+    target_compile_definitions(perfcat-report-sample-cli PRIVATE PERFCAT_SELECTION_TEST=1)
+    target_link_libraries(perfcat-report-sample-cli PRIVATE perfcat-report-samples)
+    add_executable(perfcat-report-dataset-cli ../tests/report_dataset_cli.cpp)
+    target_link_libraries(perfcat-report-dataset-cli PRIVATE perfcat-report-samples)
+    set(BASELINE "${CMAKE_CURRENT_SOURCE_DIR}/../../work/label-web-report/baseline/core")
+    if(EXISTS "${BASELINE}/src/sample_statistics.cpp")
+        add_executable(perfcat-report-sample-baseline ../tests/report_sample_cli.cpp
+            "${BASELINE}/src/sample_statistics.cpp" "${BASELINE}/src/quality.cpp" "${BASELINE}/src/comparison.cpp")
+        target_include_directories(perfcat-report-sample-baseline PRIVATE "${BASELINE}/include" ../vendor)
+        if(MSVC)
+            target_compile_options(perfcat-report-sample-baseline PRIVATE /utf-8 /EHsc)
+        endif()
+        add_library(report-test-sqlite STATIC ../vendor/sqlite3.c)
+        add_executable(perfcat-report-frame-cli ../tests/report_frame_cli.cpp ../src/jank.cpp)
+        target_link_libraries(perfcat-report-frame-cli PRIVATE perfcat-report-analysis report-test-sqlite)
+        target_compile_definitions(perfcat-report-frame-cli PRIVATE PERFCAT_FRAME_BASELINE="${BASELINE}/src/storage_frame_summary.inc")
+    endif()
+endif()

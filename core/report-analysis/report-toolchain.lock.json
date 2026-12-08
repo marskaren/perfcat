@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "emscripten": "4.0.21",
+  "emsdk_commit": "1693ce7359fc9694f198694f902a2cc061239b86",
+  "release_build": "d70a5da89b3e673bf6a482724478fc17e81e575e",
+  "node": "24.19.0",
+  "python": "3.13.3",
+  "cmake": "3.31.7",
+  "language": "C++20",
+  "threads": 1,
+  "filesystem": false,
+  "initial_memory_bytes": 16777216,
+  "memory_growth_linear_step_bytes": 16777216,
+  "maximum_memory_bytes": 2147483648,
+  "stack_bytes": 1048576,
+  "optimization": "Release",
+  "exceptions": "Emscripten JS exceptions, -fexceptions, DISABLE_EXCEPTION_CATCHING=0",
+  "source": "https://github.com/emscripten-core/emsdk",
+  "documentation": "https://emscripten.org/docs/getting_started/downloads.html"
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "url": "https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp",
+    "license": "MIT",
+    "version": "3.11.3",
+    "name": "nlohmann-json",
+    "sha256": "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6"
+  },
+  {
+    "url": "https://www.sqlite.org/2025/sqlite-amalgamation-3490100.zip",
+    "license": "Public domain",
+    "version": "3.49.1",
+    "name": "sqlite",
+    "sha256": "6cebd1d8403fc58c30e93939b246f3e6e58d0765a5cd50546f16c00fd805d2c3"
+  }
+]

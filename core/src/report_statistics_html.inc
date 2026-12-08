@@ -1,0 +1,4 @@
+out<<"<section><h2>流畅度与阈值 · perfcat-analysis-v2</h2><p>1% Low使用最长ceil(N×1%)个有效闭合间隔的平均值倒数；不足100个间隔仅供观察。FPS稳定性只使用完整1秒桶，缺口不补零。卡顿时间占比采用可判定有效区间分母，BigJank不重复加计。SmallJank与其他严重度包含，不相加。</p><table><tr><th>指标</th><th>统计量</th><th>值</th></tr>";
+for(auto&idmetric:displayed)for(auto&[key,label]:derived_fields){auto metric=summary.at("metrics").value(idmetric,json::object());if(!metric.contains(key))continue;out<<"<tr><td>"<<html(idmetric)<<"</td><td>"<<html(label)<<"</td><td>"<<html(scalar(metric[key]))<<"</td></tr>";}out<<"</table></section>";
+
+out<<"<section><h2>绝对阈值判定</h2><table><tr><th>规则</th><th>值</th><th>结论</th><th>原因</th></tr>";for(auto&v:summary.value("threshold_results",json::array()))out<<"<tr><td>"<<html(v.at("rule").dump())<<"</td><td>"<<html(scalar(v.at("value")))<<"</td><td>"<<html(v.at("status"))<<"</td><td>"<<html(v.at("reason"))<<"</td></tr>";out<<"</table></section>";

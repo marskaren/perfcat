@@ -1,0 +1,7 @@
+.window-selection { min-width: 0; margin-top: 12px; }
+.window-selection select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.window-selection p { overflow-wrap: anywhere; }
+.window-selection details { margin-top: 8px; font-size: 12px; }
+.window-selection details p { padding: 8px 0; margin: 0; border-bottom: 1px solid var(--border, #dbe2ec); }
+.window-selection small { display: block; margin-top: 4px; color: var(--muted, #64748b); }
+.window-raw-name { white-space: pre-wrap; }

@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.perfcat.battery" android:versionCode="1" android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <application android:label="PerfCat 电池采集" android:allowBackup="false" android:debuggable="false" android:supportsRtl="true">
+    <provider android:name=".BatteryProvider" android:authorities="com.perfcat.battery.telemetry" android:exported="true" android:permission="android.permission.DUMP" />
+    <service android:name=".BatteryLeaseService" android:exported="true" android:permission="android.permission.DUMP" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Local ADB-authorized on-demand whole-device battery telemetry with ten-second idle lease" />
+    </service>
+  </application>
+</manifest>

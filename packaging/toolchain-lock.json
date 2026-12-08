@@ -1,0 +1,14 @@
+{
+  "requirements_version":"1.2",
+  "platform":"windows-x86_64",
+  "toolchains":[
+    {"name":"rustc","version":"1.90.0","url":"https://static.rust-lang.org/dist/rustc-1.90.0-x86_64-pc-windows-msvc.tar.xz","sha256":"a18b3912905f154c34a7572954dda9e9849ac6411a1e02fa390bf742f918fbcb"},
+    {"name":"cargo","version":"1.90.0","url":"https://static.rust-lang.org/dist/cargo-1.90.0-x86_64-pc-windows-msvc.tar.xz","sha256":"a238d6a87cb0935e4f1bf0b4d093cbac3833d2f8b04413417bb622779669bec5"},
+    {"name":"rust-std","version":"1.90.0","url":"https://static.rust-lang.org/dist/rust-std-1.90.0-x86_64-pc-windows-msvc.tar.xz","sha256":"3b8c22f81c93c7e914369433430792bd6c06403806ae25b0b95f3cfc540a8b48"},
+    {"name":"cmake","version":"3.31.7","url":"https://github.com/Kitware/CMake/releases/download/v3.31.7/cmake-3.31.7-windows-x86_64.zip","sha256":"ab1c7f46a1b1314f9fcb766c2573148679af599d94c5566bc12b8b35bb563362"},
+    {"name":"ninja","version":"1.12.1","url":"https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip","sha256":"f550fec705b6d6ff58f2db3c374c2277a37691678d6aba463adcbb129108467a"},
+    {"name":"msvc-windows-sdk","version":"14.50.35717 / 10.0.26100.0","url":"https://github.com/Delphier/MSVC/releases/download/v14.50.35717/MSVC-14.50.35717.7z","sha256":"359e191ede1729be46880f426538556a68ebef925f076f756525487de93b50ed","provenance":"third_party_repack; cl.exe and link.exe Microsoft signatures validated; official CDN unavailable during development; independent official-toolchain rebuild remains release gate"}
+  ],
+  "dependencies":{"rust":"../desktop-shell/Cargo.lock","desktop_cli":"../desktop-shell/package-lock.json","frontend":"../frontend/package-lock.json","native":"Core vendor manifests"},
+  "adb":{"version":"36.0.0","build":"13206524","files":{"adb.exe":"1e1c2280b90b3f01ad84cd8df4858b1b1995012814f3ca8893bcc3ba3848edec","AdbWinApi.dll":"9a56e72fe1372cb722a80c00b79dcecf2b37165884e470ed05f00c668c0043b0","AdbWinUsbApi.dll":"5e77ccb2f25cd3a97553745adf1cd28a5fe8137cf64613b7fef9c6f92ff91f37"}}
+}

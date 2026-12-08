@@ -1,0 +1,42 @@
+.floating-panel-trigger { border: 0; background: transparent; color: #276ca2; padding: 2px; font-size: 12px; }
+.floating-panel-trigger::before { content: '▸'; margin-right: 4px; }
+.floating-panel-trigger[aria-expanded=true]::before { content: '▾'; }
+.workstation .floating-panel-trigger { padding: 2px; background: transparent; color: #276ca2; }
+.floating-panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  width: min(340px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(440px, calc(100dvh - 24px));
+  overflow: hidden;
+  border: 1px solid #bccbdb;
+  border-radius: 6px;
+  background: #fff;
+  color: #26384e;
+  box-shadow: 0 8px 30px #26384e30;
+  font-size: 13px;
+  white-space: normal;
+}
+.floating-panel:popover-open { display: flex; flex-direction: column; }
+.floating-panel:not(:popover-open) { display: none; }
+.floating-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; padding: 8px 12px; border-bottom: 1px solid #dce3ec; background: #f9fbfd; }
+.floating-panel button { font-size: 12px; padding: 5px 9px; border-radius: 4px; }
+.floating-panel-body { min-height: 0; overflow: auto; padding: 12px; overflow-wrap: anywhere; }
+.floating-panel label { font-size: 13px; white-space: normal; }
+.floating-panel.metric-popover label { display: flex; align-items: center; flex-direction: row; gap: 8px; padding: 6px 0; }
+.floating-panel.metric-popover input[type=checkbox] { width: 16px; flex-shrink: 0; }
+.floating-panel .chart-order { display: flex; align-items: center; gap: 7px; padding: 6px 0; }
+.floating-panel .chart-order span { min-width: 0; flex: 1; }
+.floating-panel .chart-order button { flex-shrink: 0; }
+.floating-panel.metric-popover { position: fixed; inset: auto; margin: 0; padding: 0; width: min(340px, calc(100vw - 24px)); }
+.floating-panel.range-form { position: fixed; inset: auto; margin: 0; padding: 0; width: min(400px, calc(100vw - 24px)); align-items: stretch; }
+.floating-panel.range-form .floating-panel-body { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
+.floating-panel.range-form label { display: flex; flex-direction: column; gap: 6px; }
+.floating-panel.range-form input { max-width: none; min-height: 36px; font-size: 14px; }
+.chart-display-tools { flex-wrap: wrap; }
+.chart-display-tools > .floating-panel-trigger { flex-shrink: 0; }
+.chart-display-tools .live-jank-values { flex-wrap: wrap; }
+.chart-display-tools .live-jank-values .metric-card .metric-health { display: block; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart-display-tools .live-jank-values .metric-card[data-health=valid] .metric-health { display: none; }

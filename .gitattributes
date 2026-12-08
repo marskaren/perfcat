@@ -1,0 +1,10 @@
+* text=auto eol=lf
+# Captured evidence, signed/hash-checked report files, and vendor sources keep bytes.
+docs/acceptance/** -text -whitespace
+docs/evidence/** -text -whitespace
+core/vendor/** -text -whitespace
+*.png -text
+*.xlsx -text
+*.aprof -text
+*.sqlite -text
+*.pdf -text

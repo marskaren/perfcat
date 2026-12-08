@@ -1,0 +1,5 @@
+auto evidenceSheet=add_sheet(book.p,"关联附件");text(evidenceSheet,0,0,"相对路径",head);text(evidenceSheet,0,1,"类型",head);text(evidenceSheet,0,2,"SHA256",head);text(evidenceSheet,0,3,"时间与来源JSON",head);lxw_row_t evidenceRow=1;
+for(auto&file:record.value("_report_attachment_files",json::array())){text(evidenceSheet,evidenceRow,0,file.at("path"));text(evidenceSheet,evidenceRow,1,file.at("kind"));text(evidenceSheet,evidenceRow,2,file.value("sha256",""));text(evidenceSheet,evidenceRow++,3,file.dump());}
+if(record.contains("_report_log_excerpt")){text(evidenceSheet,evidenceRow++,0,"日志片段按主机接收时间关联，最多200条；截断状态保留在快照");for(auto&row:record["_report_log_excerpt"].at("rows")){text(evidenceSheet,evidenceRow,0,scalar(row.at("at_ms")));text(evidenceSheet,evidenceRow++,3,row.at("raw"));}}
+
+if(record.contains("_comparison")){const auto&a=record["_comparison"]["a_record"];if(a.contains("_report_log_excerpt")){text(evidenceSheet,evidenceRow++,0,"A 侧选区日志（最多200条）");for(auto&row:a["_report_log_excerpt"].at("rows")){text(evidenceSheet,evidenceRow,0,scalar(row.at("at_ms")));text(evidenceSheet,evidenceRow++,3,row.at("raw"));}}}

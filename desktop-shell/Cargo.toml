@@ -1,0 +1,52 @@
+[package]
+name = "perfcat"
+default-run = "perfcat"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+description = "Perfcat Tauri process supervisor and protocol bridge"
+license = "MIT"
+
+[lib]
+name = "perfcat_host"
+path = "src/lib.rs"
+
+[[bin]]
+name = "perfcat"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "perfcat-host-fixture"
+path = "tests/support/fixture_core.rs"
+required-features = ["test-fixture"]
+
+[[bin]]
+name = "perfcat-host-smoke"
+path = "tests/support/host_smoke.rs"
+required-features = ["test-fixture"]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-dialog"]
+custom-protocol = ["tauri/custom-protocol"]
+test-fixture = []
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tauri = { version = "=2.12.5", optional = true , features = [] }
+tauri-plugin-single-instance = { version = "=2.5.5", optional = true }
+tauri-plugin-dialog = { version = "=2.8.4", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_System_SystemInformation"] }
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", optional = true , features = [] }
+
+[profile.release]
+panic = "abort"
+strip = true
+lto = "thin"
+codegen-units = 1

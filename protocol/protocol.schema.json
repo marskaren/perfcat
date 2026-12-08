@@ -1,0 +1,683 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://perfcat.local/protocol/v1",
+  "title": "Perfcat IPC v1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/command"
+    },
+    {
+      "$ref": "#/$defs/response"
+    },
+    {
+      "$ref": "#/$defs/event"
+    },
+    {
+      "$ref": "#/$defs/hello"
+    }
+  ],
+  "$defs": {
+    "report_record_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sealed_data_revision",
+        "analysis_revision",
+        "metadata_revision"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sealed_data_revision": {
+          "$ref": "#/$defs/decimal"
+        },
+        "analysis_revision": {
+          "$ref": "#/$defs/decimal"
+        },
+        "metadata_revision": {
+          "$ref": "#/$defs/decimal"
+        }
+      }
+    },
+    "report_selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selection_version",
+        "record_ref",
+        "mode"
+      ],
+      "properties": {
+        "selection_version": {
+          "const": 1
+        },
+        "record_ref": {
+          "$ref": "#/$defs/report_record_ref"
+        },
+        "mode": {
+          "enum": [
+            "all",
+            "labels"
+          ]
+        },
+        "label_ids": {
+          "type": "array",
+          "maxItems": 4096,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "include_unlabeled": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "all"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "label_ids": {
+                "maxItems": 0
+              },
+              "include_unlabeled": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "decimal": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$",
+      "maxLength": 20
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "protocol_version",
+        "core_instance_id",
+        "command_id",
+        "session_id",
+        "expected_control_revision",
+        "target_generation",
+        "name",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "command"
+        },
+        "protocol_version": {
+          "const": 1
+        },
+        "core_instance_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "command_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "expected_control_revision": {
+          "$ref": "#/$defs/decimal"
+        },
+        "target_generation": {
+          "$ref": "#/$defs/decimal"
+        },
+        "start_operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "enum": [
+            "heartbeat",
+            "ping",
+            "subscribe_snapshot",
+            "list_devices",
+            "list_apps",
+            "select_target",
+            "probe",
+            "start",
+            "cancel_start",
+            "stop",
+            "mark_scene",
+            "list_history",
+            "read_record",
+            "compare_records",
+            "export_report",
+            "get_export",
+            "cancel_export",
+            "retry_export",
+            "host_suspend",
+            "host_resume",
+            "shutdown",
+            "edit_record_metadata",
+            "reanalyze_record",
+            "move_record",
+            "delete_record",
+            "get_maintenance",
+            "export_archive",
+            "import_archive",
+            "get_archive",
+            "cancel_archive",
+            "retry_archive",
+            "recover_record",
+            "preserve_recovery",
+            "set_conditions",
+            "edit_scene",
+            "export_comparison",
+            "set_save_directory",
+            "record_disk_usage",
+            "retry_maintenance",
+            "query_timeline",
+            "query_range_summary",
+            "query_label_summaries",
+            "cancel_query",
+            "capture_screenshot",
+            "list_attachments",
+            "query_device_logs",
+            "get_attachment",
+            "get_storage_status",
+            "select_window",
+            "discover_wireless_devices",
+            "pair_device",
+            "connect_device",
+            "disconnect_device",
+            "enable_wireless_tcp",
+            "cancel_wireless",
+            "battery_api_status",
+            "install_battery_api"
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "selection": {
+              "$ref": "#/$defs/report_selection"
+            },
+            "selection_a": {
+              "$ref": "#/$defs/report_selection"
+            },
+            "selection_b": {
+              "$ref": "#/$defs/report_selection"
+            },
+            "selected_only": {
+              "type": "boolean"
+            },
+            "include_system": {
+              "type": "boolean"
+            },
+            "pid": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,9}$"
+            },
+            "sample_period_ms": {
+              "enum": [
+                500,
+                1000,
+                2000
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "not": {
+                "required": [
+                  "selection",
+                  "interval"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "selection_a",
+                  "interval_a"
+                ]
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "selection_b",
+                  "interval_b"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "name": {
+                "enum": [
+                  "start",
+                  "cancel_start"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "start_operation_id"
+            ]
+          }
+        }
+      ]
+    },
+    "hello": {
+      "type": "object",
+      "required": [
+        "type",
+        "protocol_version",
+        "core_instance_id",
+        "snapshot"
+      ],
+      "properties": {
+        "type": {
+          "const": "hello"
+        },
+        "protocol_version": {
+          "const": 1
+        },
+        "core_instance_id": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/snapshot"
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "required": [
+        "type",
+        "protocol_version",
+        "core_instance_id",
+        "command_id",
+        "ok"
+      ],
+      "properties": {
+        "type": {
+          "const": "response"
+        },
+        "protocol_version": {
+          "const": 1
+        },
+        "core_instance_id": {
+          "type": "string"
+        },
+        "command_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/$defs/result"
+        },
+        "error": {
+          "type": "object",
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "pid",
+                  "uid",
+                  "user_id",
+                  "cmdline",
+                  "start_ticks"
+                ],
+                "properties": {
+                  "boot_id": {
+                    "type": "string"
+                  },
+                  "process_start_ticks": {
+                    "type": "string"
+                  },
+                  "pid": {
+                    "type": "string"
+                  },
+                  "uid": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "type": "integer"
+                  },
+                  "cmdline": {
+                    "type": "string"
+                  },
+                  "start_ticks": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "snapshot": {
+          "$ref": "#/$defs/snapshot"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "snapshot"
+            ]
+          },
+          "else": {
+            "required": [
+              "error"
+            ]
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "type",
+        "protocol_version",
+        "core_instance_id",
+        "session_id",
+        "control_revision",
+        "event_sequence",
+        "event_name",
+        "snapshot"
+      ],
+      "properties": {
+        "type": {
+          "const": "event"
+        },
+        "protocol_version": {
+          "const": 1
+        },
+        "core_instance_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "control_revision": {
+          "$ref": "#/$defs/decimal"
+        },
+        "event_sequence": {
+          "$ref": "#/$defs/decimal"
+        },
+        "event_name": {
+          "const": "snapshot"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/snapshot"
+        },
+        "coalesced": {
+          "type": "boolean"
+        }
+      }
+    },
+    "nullableDecimal": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/decimal"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "metric": {
+      "type": "object",
+      "properties": {
+        "algorithm_version": {
+          "type": "string"
+        },
+        "window_complete": {
+          "type": "boolean"
+        },
+        "display_status": {
+          "enum": [
+            "complete",
+            "warmup",
+            "window_accumulating",
+            "waiting_successor",
+            "source_invalid",
+            "not_applicable"
+          ]
+        },
+        "window_start_device_ns": {
+          "$ref": "#/$defs/nullableDecimal"
+        },
+        "window_end_device_ns": {
+          "$ref": "#/$defs/nullableDecimal"
+        },
+        "event_count": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "event_ratio": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "event_rate_per_10min": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "evaluation_coverage": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "valid_interval_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eligible_interval_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evaluated_time_ns": {
+          "$ref": "#/$defs/decimal"
+        }
+      }
+    },
+    "toolFrame": {
+      "type": "object",
+      "properties": {
+        "tool_jank": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_big_jank": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_jank_epoch": {
+          "$ref": "#/$defs/decimal"
+        },
+        "tool_jank_prev3_sum_ns": {
+          "$ref": "#/$defs/nullableDecimal"
+        },
+        "tool_jank_status": {
+          "enum": [
+            "classified",
+            "warmup",
+            "condition_boundary",
+            "unverified_continuity",
+            "invalid_input",
+            "not_applicable",
+            "duplicate",
+            "queue_overflow",
+            "recovery_dependency_missing"
+          ]
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "raw": {
+                "type": "object",
+                "properties": {
+                  "frames": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/toolFrame"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "properties": {
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/metric"
+          }
+        },
+        "start_operation": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/startOperation"
+            }
+          ]
+        }
+      }
+    },
+    "startOperation": {
+      "type": "object",
+      "required": [
+        "start_operation_id",
+        "session_id",
+        "status",
+        "phase",
+        "accepted_host_ns",
+        "deadline_host_ns",
+        "requested_metrics",
+        "elapsed_ms"
+      ],
+      "properties": {
+        "start_operation_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "accepted",
+            "preparing",
+            "started",
+            "cancelling",
+            "cancelled",
+            "failed",
+            "timed_out"
+          ]
+        },
+        "phase": {
+          "type": "string"
+        },
+        "accepted_host_ns": {
+          "$ref": "#/$defs/decimal"
+        },
+        "deadline_host_ns": {
+          "$ref": "#/$defs/decimal"
+        },
+        "completed_host_ns": {
+          "$ref": "#/$defs/decimal"
+        },
+        "elapsed_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requested_metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "type": "object"
+        },
+        "costs": {
+          "type": "object"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+.scene-conditions-dialog {
+  box-sizing: border-box;
+  width: min(520px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 40px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #bacbdc;
+  border-radius: 8px;
+  background: #fff;
+  color: #26384e;
+  box-shadow: 0 20px 70px #17395440;
+  font-size: 14px;
+}
+.scene-conditions-dialog::backdrop { background: #17395455; }
+.scene-conditions-dialog[open],
+.scene-conditions-dialog form { display: flex; flex-direction: column; min-height: 0; }
+.scene-conditions-dialog form { width: 100%; max-height: inherit; }
+.scene-conditions-dialog header,
+.scene-conditions-dialog footer { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 16px 20px; }
+.scene-conditions-dialog header { justify-content: space-between; border-bottom: 1px solid #dce3ec; }
+.scene-conditions-dialog h2 { margin: 0; font-size: 18px; }
+.scene-conditions-dialog footer { justify-content: flex-end; border-top: 1px solid #dce3ec; background: #f9fbfd; }
+.scene-conditions-body { min-height: 0; overflow: auto; padding: 18px 20px; }
+.scene-conditions-body p { margin: 0 0 16px; color: #65788d; font-size: 13px; line-height: 1.7; white-space: normal; }
+.scene-conditions-body .scene-conditions-hint { margin: 6px 0 18px 26px; font-size: 12px; }
+.scene-conditions-dialog label { display: flex; flex-direction: column; gap: 7px; font-size: 14px; white-space: normal; }
+.scene-conditions-dialog .scene-conditions-toggle { flex-direction: row; align-items: center; gap: 9px; }
+.scene-conditions-dialog .scene-conditions-toggle input { width: 17px; height: 17px; flex: 0 0 auto; margin: 0; }
+.scene-conditions-dialog fieldset { min-width: 0; margin: 0; padding: 14px; border: 1px solid #dce3ec; border-radius: 5px; }
+.scene-conditions-dialog legend { padding: 0 5px; color: #65788d; font-size: 12px; }
+.scene-conditions-dialog .details-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.scene-conditions-dialog .details-form > label { grid-column: 1; min-width: 0; }
+.scene-conditions-dialog .details-form input,
+.scene-conditions-dialog .details-form select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 38px; padding: 8px 10px; font-size: 14px; }
+.scene-conditions-dialog button { min-height: 34px; padding: 7px 14px; border-radius: 4px; font-size: 13px; }
+@media (max-height: 540px) {
+  .scene-conditions-dialog { max-height: calc(100dvh - 24px); }
+  .scene-conditions-dialog header,
+  .scene-conditions-dialog footer { padding-block: 12px; }
+  .scene-conditions-body { padding-block: 12px; }
+}

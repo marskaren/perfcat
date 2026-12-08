@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "useLocalToolsDir": true,
+    "resources": {"../packaging/stage/bin/":"bin/","../packaging/stage/platform-tools/":"platform-tools/","../packaging/stage/android/":"android/","../packaging/stage/使用说明.txt":"使用说明.txt"},
+    "windows": {"nsis":{"displayLanguageSelector":false,"languages":["SimpChinese"]},"webviewInstallMode":{"type":"skip"}}
+  }
+}
