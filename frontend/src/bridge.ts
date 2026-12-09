@@ -12,6 +12,17 @@ const native: Transport = {
   invoke,
   listen: async (name, callback) => listen(name, event => callback(event.payload as never)),
 };
+export interface AdbStatus {
+  path: string | null;
+  version: string | null;
+  ok: boolean;
+  error: string | null;
+}
+export interface DiagnosticsBundleResult {
+  zip_path: string;
+  directory: string;
+  files: string[];
+}
 export interface BridgeState { snapshot: Snapshot | null; host: HostStatus; error: string | null; connected: boolean; closeRequested: boolean }
 export class CoreBridge {
   private state: BridgeState = { snapshot: null, host: { phase: 'connecting', reason: null, core_instance_id: null, restart_count: 0 }, error: null, connected: false, closeRequested: false };
@@ -30,6 +41,11 @@ export class CoreBridge {
   async chooseDirectory() { return this.transport.invoke<string | null>('select_directory'); }
   async chooseArchive() { return this.transport.invoke<string | null>('select_archive_file'); }
   async openExport(jobId:string,kind:'html'|'excel'|'directory'){await this.transport.invoke('open_export',{jobId,kind});}
+  async openSaveDirectory(){await this.transport.invoke('open_save_directory');}
+  async restartCore(){await this.transport.invoke('restart_core');}
+  async adbStatus(){return this.transport.invoke<AdbStatus>('adb_status');}
+  async exportDiagnosticsBundle(){return this.transport.invoke<DiagnosticsBundleResult>('export_diagnostics_bundle');}
+  async openDiagnosticsDirectory(){await this.transport.invoke('open_diagnostics_directory');}
   async readScreenshot(recordId:string,attachmentId:string){return this.transport.invoke<string>('read_screenshot',{recordId,attachmentId});}
   async requestExit() { await this.transport.invoke('request_exit'); }
   async recordStartTiming(timing:StartTiming) { await this.transport.invoke('record_start_timing',{timing}); }

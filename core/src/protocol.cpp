@@ -63,6 +63,7 @@ void validate_command(const json& c){
   if(name=="start"&&payload.contains("sample_period_ms")){const auto& period=payload.at("sample_period_ms");if(!period.is_number_integer()||(period!=500&&period!=1000&&period!=2000))throw Error("invalid_period","资源采样周期必须为 500、1000 或 2000 ms");}
   if(name=="select_target"&&payload.contains("pid")&&(!payload["pid"].is_string()||!std::regex_match(payload["pid"].get<std::string>(),std::regex("[1-9][0-9]{0,9}"))))throw Error("pid_invalid","PID 无效");
   if(name=="list_apps"&&payload.contains("include_system")&&!payload["include_system"].is_boolean())throw Error("invalid_command","include_system 必须为布尔值");
+  if(name=="set_save_directory"&&payload.contains("reset_default")&&!payload["reset_default"].is_boolean())throw Error("invalid_command","reset_default 必须为布尔值");
   if(payload.contains("selection")&&payload.contains("interval"))throw Error("selection_interval_conflict","selection 与 interval 不能同时指定");
   for(const auto*side:{"a","b"})if(payload.contains(std::string("selection_")+side)&&payload.contains(std::string("interval_")+side))throw Error("selection_interval_conflict","比较同侧的 selection 与 interval 不能同时指定");
 }

@@ -30,6 +30,11 @@ void Storage::set_save_directory(const fs::path&input){
  auto probe=path/from_utf8(".perfcat-write-probe-"+unique_id());{std::ofstream out(probe,std::ios::binary|std::ios::trunc);if(!out)throw Error("save_directory","保存目录不可写");out<<"perfcat directory write probe\n";out.flush();if(!out)throw Error("save_directory","保存目录写入失败");}try{sync_record_file(probe);fs::remove(probe);}catch(...){std::error_code ignored;fs::remove(probe,ignored);throw;}
  Stmt q(catalog_,"INSERT INTO settings(key,value) VALUES('save_directory',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value");q.bind(1,utf8_path(path));q.step();
 }
+void Storage::reset_save_directory(){
+ auto path=fs::absolute(root_/"records").lexically_normal();local_tree_path(path);fs::create_directories(path);if(fs::space(path).available<2ULL*1024*1024*1024)throw Error("disk_space","默认保存目录至少需要2GiB可用空间");
+ auto probe=path/from_utf8(".perfcat-write-probe-"+unique_id());{std::ofstream out(probe,std::ios::binary|std::ios::trunc);if(!out)throw Error("save_directory","保存目录不可写");out<<"perfcat directory write probe\n";out.flush();if(!out)throw Error("save_directory","保存目录写入失败");}try{sync_record_file(probe);fs::remove(probe);}catch(...){std::error_code ignored;fs::remove(probe,ignored);throw;}
+ Stmt q(catalog_,"DELETE FROM settings WHERE key='save_directory'");q.step();
+}
 json Storage::edit_metadata(const std::string&id,const std::string&expected,const json&changes){
  auto r=record(id);if(r.value("lifecycle","")!="ended")throw Error("record_active","只能修改已封存记录的备注");
  if(r.value("metadata_revision","1")!=expected)throw Error("metadata_changed","记录标签已变化，请重新读取后编辑");

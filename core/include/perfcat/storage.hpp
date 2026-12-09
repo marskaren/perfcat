@@ -67,6 +67,7 @@ public:
  fs::path record_path(const json&record)const;
  fs::path save_directory()const;
  void set_save_directory(const fs::path&path);
+ void reset_save_directory();
  void release_failed_writer(json& record);
  json preserve_recovery(const std::string& id);
  bool has_pending_recovery();

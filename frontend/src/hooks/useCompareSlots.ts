@@ -1,0 +1,327 @@
+import { useCallback, useRef, useState } from 'react';
+import { errorText } from '../bridge';
+import type { CoreBridge } from '../bridge';
+import { relativeMilliseconds } from '../protocol';
+import type { Comparison, RecordDetail, RecordInfo } from '../protocol';
+import type { TimeRange } from '../workspace-model';
+import type { PageId } from '../constants';
+
+export type SlotRangeSource = 'whole' | 'label' | 'custom' | 'chart';
+
+export interface CompareSlotState {
+  recordId: string;
+  info?: RecordInfo;
+  detail?: RecordDetail;
+  loading?: boolean;
+  range?: TimeRange;
+  rangeSource: SlotRangeSource;
+  labelId?: string;
+  customFrom: string;
+  customTo: string;
+  rangeError?: string;
+}
+
+export function recordDurationMs(record?: RecordInfo): number {
+  if (!record) return 0;
+  return Math.max(0, relativeMilliseconds(record.end_host_ns, record.actual_start_host_ns ?? '0') ?? 0);
+}
+
+export function validateCustomRange(
+  fromText: string,
+  toText: string,
+  durationMs: number,
+): { range?: TimeRange; error?: string } {
+  const fromTrim = fromText.trim();
+  const toTrim = toText.trim();
+  if (!fromTrim && !toTrim) return { range: undefined, error: undefined };
+  const fromSec = Number(fromTrim === '' ? '0' : fromTrim);
+  const toSec = Number(toTrim);
+  if (!toTrim) return { error: '请输入区间终点秒数' };
+  if (!Number.isFinite(fromSec) || !Number.isFinite(toSec)) return { error: '请输入有效数字' };
+  if (fromSec < 0 || toSec < 0) return { error: '起止时间不能为负数' };
+  if (toSec <= fromSec) return { error: '终点时间必须大于起点时间' };
+  const durationSec = durationMs / 1000;
+  if (durationSec > 0 && toSec > durationSec + 0.001) {
+    return { error: `终点时间不能超过记录时长（${durationSec.toFixed(1)} 秒）` };
+  }
+  return { range: { from_ms: Math.round(fromSec * 1000), to_ms: Math.round(toSec * 1000) } };
+}
+
+export function useCompareSlots({
+  core,
+  setScopeError,
+}: {
+  core: CoreBridge;
+  setScopeError: (scope: PageId, message: string | null) => void;
+}) {
+  const [slots, setSlots] = useState<{ a?: CompareSlotState; b?: CompareSlotState }>({});
+  const [compareStatistic, setCompareStatistic] = useState('auto');
+  const [comparisonExport, setComparisonExport] = useState(false);
+  const [comparison, setComparison] = useState<Comparison[] | null>(null);
+  const [autoOpenSlot, setAutoOpenSlot] = useState<'a' | 'b' | null>(null);
+  const [slotNotice, setSlotNotice] = useState<string | null>(null);
+  const slotGen = useRef({ a: 0, b: 0 });
+
+  const selectSlot = useCallback(
+    async (side: 'a' | 'b', record: RecordInfo, initialRange?: TimeRange) => {
+      const gen = ++slotGen.current[side];
+      setComparison(null);
+      setSlotNotice(null);
+      setSlots(old => ({
+        ...old,
+        [side]: {
+          recordId: record.id,
+          info: record,
+          detail: old[side]?.recordId === record.id ? old[side]?.detail : undefined,
+          loading: true,
+          range: initialRange,
+          rangeSource: initialRange ? 'chart' : 'whole',
+          labelId: undefined,
+          customFrom: initialRange ? String((initialRange.from_ms / 1000).toFixed(2)) : '0',
+          customTo: initialRange ? String((initialRange.to_ms / 1000).toFixed(2)) : '',
+          rangeError: undefined,
+        },
+      }));
+      try {
+        const result = await core.command<RecordDetail>('read_record', {
+          record_id: record.id,
+          offset: 0,
+          limit: 200,
+          ...(initialRange ? { interval: initialRange } : {}),
+        });
+        if (gen !== slotGen.current[side]) return;
+        setSlots(old => {
+          const cur = old[side];
+          if (!cur || cur.recordId !== record.id) return old;
+          return {
+            ...old,
+            [side]: {
+              ...cur,
+              info: result.record,
+              detail: result,
+              loading: false,
+            },
+          };
+        });
+      } catch (e) {
+        if (gen !== slotGen.current[side]) return;
+        setScopeError('compare', errorText(e));
+        setSlots(old => {
+          const cur = old[side];
+          if (!cur || cur.recordId !== record.id) return old;
+          return { ...old, [side]: { ...cur, loading: false } };
+        });
+      }
+    },
+    [core, setScopeError],
+  );
+
+  const setSlotFromDetail = useCallback(
+    (side: 'a' | 'b', detail: RecordDetail, initialRange?: TimeRange) => {
+      ++slotGen.current[side];
+      setComparison(null);
+      setSlotNotice(null);
+      setSlots(old => ({
+        ...old,
+        [side]: {
+          recordId: detail.record.id,
+          info: detail.record,
+          detail,
+          loading: false,
+          range: initialRange,
+          rangeSource: initialRange ? 'chart' : 'whole',
+          labelId: undefined,
+          customFrom: initialRange ? String((initialRange.from_ms / 1000).toFixed(2)) : '0',
+          customTo: initialRange ? String((initialRange.to_ms / 1000).toFixed(2)) : '',
+          rangeError: undefined,
+        },
+      }));
+    },
+    [],
+  );
+
+  const clearSlot = useCallback((side: 'a' | 'b') => {
+    ++slotGen.current[side];
+    setComparison(null);
+    setSlots(old => ({ ...old, [side]: undefined }));
+  }, []);
+
+  const swapSlots = useCallback(() => {
+    setComparison(null);
+    setSlots(old => ({ a: old.b, b: old.a }));
+  }, []);
+
+  const setSlotRangeMode = useCallback((side: 'a' | 'b', source: SlotRangeSource) => {
+    setComparison(null);
+    setSlots(old => {
+      const cur = old[side];
+      if (!cur) return old;
+      if (source === 'whole') {
+        return {
+          ...old,
+          [side]: { ...cur, rangeSource: 'whole', range: undefined, labelId: undefined, rangeError: undefined },
+        };
+      }
+      if (source === 'label') {
+        const firstMarker = (cur.detail?.markers ?? []).find(
+          m => (m.kind ?? 'scene') === 'scene' && m.interval && m.interval.to_ms > m.interval.from_ms,
+        );
+        return {
+          ...old,
+          [side]: {
+            ...cur,
+            rangeSource: 'label',
+            labelId: firstMarker?.id ?? firstMarker?.marker_id ?? '',
+            range: firstMarker?.interval,
+            rangeError: firstMarker ? undefined : '该记录没有可分析的 Label',
+          },
+        };
+      }
+      const duration = recordDurationMs(cur.detail?.record ?? cur.info);
+      const checked = validateCustomRange(cur.customFrom, cur.customTo, duration);
+      return {
+        ...old,
+        [side]: {
+          ...cur,
+          rangeSource: 'custom',
+          range: checked.range,
+          rangeError: checked.error,
+        },
+      };
+    });
+  }, []);
+
+  const setSlotLabel = useCallback((side: 'a' | 'b', labelId: string) => {
+    setComparison(null);
+    setSlots(old => {
+      const cur = old[side];
+      if (!cur) return old;
+      const marker = (cur.detail?.markers ?? []).find(m => (m.id ?? m.marker_id) === labelId);
+      return {
+        ...old,
+        [side]: {
+          ...cur,
+          rangeSource: 'label',
+          labelId,
+          range: marker?.interval,
+          rangeError:
+            marker?.interval && marker.interval.to_ms > marker.interval.from_ms
+              ? undefined
+              : '此标记尚无可分析区间',
+        },
+      };
+    });
+  }, []);
+
+  const setSlotCustomBounds = useCallback((side: 'a' | 'b', customFrom: string, customTo: string) => {
+    setComparison(null);
+    setSlots(old => {
+      const cur = old[side];
+      if (!cur) return old;
+      const duration = recordDurationMs(cur.detail?.record ?? cur.info);
+      const checked = validateCustomRange(customFrom, customTo, duration);
+      return {
+        ...old,
+        [side]: {
+          ...cur,
+          rangeSource: 'custom',
+          customFrom,
+          customTo,
+          range: checked.range,
+          rangeError: checked.error,
+        },
+      };
+    });
+  }, []);
+
+  const setSlotChartRange = useCallback((side: 'a' | 'b', range?: TimeRange) => {
+    setComparison(null);
+    setSlots(old => {
+      const cur = old[side];
+      if (!cur) return old;
+      if (!range) {
+        return {
+          ...old,
+          [side]: { ...cur, rangeSource: 'whole', range: undefined, rangeError: undefined },
+        };
+      }
+      return {
+        ...old,
+        [side]: {
+          ...cur,
+          rangeSource: 'chart',
+          range,
+          customFrom: String((range.from_ms / 1000).toFixed(2)),
+          customTo: String((range.to_ms / 1000).toFixed(2)),
+          rangeError: undefined,
+        },
+      };
+    });
+  }, []);
+
+  const handleDeletedRecord = useCallback((deletedId: string) => {
+    setSlots(old => {
+      const hitA = old.a?.recordId === deletedId;
+      const hitB = old.b?.recordId === deletedId;
+      if (!hitA && !hitB) return old;
+      setComparison(null);
+      setSlotNotice('该记录已删除');
+      return {
+        a: hitA ? undefined : old.a,
+        b: hitB ? undefined : old.b,
+      };
+    });
+  }, []);
+
+  const buildComparisonPayload = useCallback(
+    (regression: number) => ({
+      record_a: slots.a?.recordId ?? '',
+      record_b: slots.b?.recordId ?? '',
+      ...(slots.a?.range ? { interval_a: slots.a.range } : {}),
+      ...(slots.b?.range ? { interval_b: slots.b.range } : {}),
+      options: {
+        ...(compareStatistic === 'auto' ? {} : { statistic: compareStatistic }),
+        thresholds: {
+          fps: {
+            kind: 'relative',
+            direction: [
+              'fps_stddev',
+              'fps_variance',
+              'fps_interquartile_range',
+              'fps_below_threshold_ratio',
+              'fps_drop_per_hour',
+            ].includes(compareStatistic)
+              ? 'lower_is_better'
+              : 'higher_is_better',
+            max_regression: regression,
+          },
+        },
+      },
+    }),
+    [slots.a?.recordId, slots.a?.range, slots.b?.recordId, slots.b?.range, compareStatistic],
+  );
+
+  return {
+    slots,
+    selectSlot,
+    setSlotFromDetail,
+    clearSlot,
+    swapSlots,
+    setSlotRangeMode,
+    setSlotLabel,
+    setSlotCustomBounds,
+    setSlotChartRange,
+    handleDeletedRecord,
+    compareStatistic,
+    setCompareStatistic,
+    comparisonExport,
+    setComparisonExport,
+    comparison,
+    setComparison,
+    autoOpenSlot,
+    setAutoOpenSlot,
+    slotNotice,
+    setSlotNotice,
+    buildComparisonPayload,
+  };
+}

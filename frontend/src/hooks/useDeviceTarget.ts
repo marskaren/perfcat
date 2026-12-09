@@ -1,0 +1,295 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { MutableRefObject } from 'react';
+import { errorText } from '../bridge';
+import type { CoreBridge } from '../bridge';
+import type { AppInfo, Device, ProcessCandidate } from '../protocol';
+import { preference, savePreference } from '../workspace-model';
+import type { PageId } from '../constants';
+
+export function useDeviceTarget({
+  core,
+  connected,
+  running,
+  pendingStart,
+  pageRef,
+  setScopeError,
+}: {
+  core: CoreBridge;
+  connected: boolean;
+  running: boolean;
+  pendingStart: string | null;
+  pageRef: MutableRefObject<PageId>;
+  setScopeError: (scope: PageId, message: string | null) => void;
+}) {
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [serial, setSerial] = useState('');
+  const [apps, setApps] = useState<AppInfo[]>([]);
+  const [packageName, setPackageName] = useState('');
+  const [foregroundApps, setForegroundApps] = useState<string[]>([]);
+  const [appSearch, setAppSearch] = useState('');
+  const [recentTargets, setRecentTargets] = useState<{ serial: string; package: string }[]>(() =>
+    preference('recent-targets', []),
+  );
+  const [includeSystem, setIncludeSystem] = useState(false);
+  const [processChoice, setProcessChoice] = useState<{ serial: string; pkg: string; pid: string }>();
+  const [processCandidates, setProcessCandidates] = useState<ProcessCandidate[]>([]);
+  const [recheckingTarget, setRecheckingTarget] = useState(false);
+  const [retryPreparation, setRetryPreparation] = useState(0);
+  const [lastDevicesCheck, setLastDevicesCheck] = useState<{
+    at: string;
+    total: number;
+    online: number;
+    error: string | null;
+  } | null>(null);
+
+  const selectedPid =
+    processChoice?.serial === serial && processChoice.pkg === packageName ? processChoice.pid : undefined;
+
+  const selectionGeneration = useRef(0);
+  const previousSerial = useRef('');
+  const dismissedPrepareError = useRef<string | null>(null);
+  const preparationRef = useRef({ running, pendingStart });
+  preparationRef.current = { running, pendingStart };
+
+  const allDevices = useMemo(
+    () => devices.flatMap(d => (d.transports && d.transports.length > 0 ? d.transports : [d])),
+    [devices],
+  );
+  const selectedDevice = useMemo(
+    () => devices.find(d => d.serial === serial) ?? allDevices.find(d => d.serial === serial),
+    [devices, allDevices, serial],
+  );
+  const deviceOnline = connected && selectedDevice?.state === 'device';
+  const hasUnauthorizedDevice = allDevices.some(d => d.state === 'unauthorized');
+  const hasOfflineDevice = allDevices.some(d => d.state === 'offline');
+
+  useEffect(() => {
+    dismissedPrepareError.current = null;
+  }, [serial, packageName, deviceOnline, includeSystem, retryPreparation, selectedPid]);
+
+  useEffect(() => {
+    if (!connected || running) return;
+    let live = true;
+    let pending = false;
+    const update = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await core.command<{ devices: Device[] }>('list_devices');
+        if (live) {
+          setDevices(result.devices);
+          const onlineDevices = result.devices.filter(d => d.state === 'device');
+          setLastDevicesCheck({
+            at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+            total: result.devices.length,
+            online: onlineDevices.length,
+            error: null,
+          });
+          setSerial(current => {
+            if (current) return current;
+            if (onlineDevices.length === 1) {
+              const sole = onlineDevices[0];
+              return sole.transports && sole.transports.length > 0
+                ? (sole.transports.find(t => t.state === 'device')?.serial ?? sole.serial)
+                : sole.serial;
+            }
+            return '';
+          });
+        }
+      } catch (e) {
+        if (live) {
+          setLastDevicesCheck({
+            at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+            total: 0,
+            online: 0,
+            error: errorText(e),
+          });
+        }
+        /* Host status owns connection errors; polling never fakes device success. */
+      } finally {
+        pending = false;
+      }
+    };
+    void update();
+    const timer = setInterval(() => void update(), 3000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [core, connected, running]);
+
+  useEffect(() => {
+    if (!serial || !connected || !deviceOnline) return;
+    let live = true;
+    let pending = false;
+    let complete = false;
+    if (previousSerial.current !== serial) {
+      previousSerial.current = serial;
+      setApps([]);
+      setPackageName('');
+    }
+    const update = async (isRetry: boolean) => {
+      if (!live || pending || complete || preparationRef.current.running || preparationRef.current.pendingStart)
+        return;
+      if (isRetry && pageRef.current !== 'prepare') return;
+      pending = true;
+      try {
+        const result = await core.command<{
+          apps: AppInfo[];
+          foreground_package: string;
+          foreground_packages?: string[];
+        }>('list_apps', { serial, ...(includeSystem ? { include_system: true } : {}) });
+        if (live) {
+          setForegroundApps(result.foreground_packages ?? [result.foreground_package]);
+          setApps(result.apps);
+          setPackageName(current =>
+            result.apps.some(a => a.package === current)
+              ? current
+              : result.apps.some(a => a.package === result.foreground_package)
+                ? result.foreground_package
+                : '',
+          );
+          complete = true;
+          dismissedPrepareError.current = null;
+          setScopeError('prepare', null);
+        }
+      } catch (e) {
+        if (live) {
+          const msg = errorText(e);
+          if (dismissedPrepareError.current !== msg) setScopeError('prepare', msg);
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    void update(false);
+    const timer = setInterval(() => void update(true), 3000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [serial, deviceOnline, core, connected, retryPreparation, includeSystem, setScopeError, pageRef]);
+
+  useEffect(() => {
+    if (!serial || !packageName || !connected || !deviceOnline) return;
+    const generation = ++selectionGeneration.current;
+    setProcessCandidates([]);
+    let live = true;
+    let pending = false;
+    let complete = false;
+    const update = async (isRetry: boolean) => {
+      if (!live || pending || complete || preparationRef.current.running || preparationRef.current.pendingStart)
+        return;
+      if (isRetry && pageRef.current !== 'prepare') return;
+      pending = true;
+      setRecheckingTarget(true);
+      try {
+        await core.command('select_target', {
+          serial,
+          package: packageName,
+          ...(selectedPid ? { pid: selectedPid } : {}),
+        });
+        if (live && selectionGeneration.current === generation && !preparationRef.current.running) {
+          complete = true;
+          dismissedPrepareError.current = null;
+          setScopeError('prepare', null);
+        }
+      } catch (e) {
+        if (live && generation === selectionGeneration.current) {
+          const msg = errorText(e);
+          if (dismissedPrepareError.current !== msg) setScopeError('prepare', msg);
+          const failure = e as { code?: string; candidates?: ProcessCandidate[] };
+          if (failure?.code === 'ambiguous_process' && failure.candidates) {
+            setProcessCandidates(failure.candidates);
+            complete = true;
+          }
+        }
+      } finally {
+        pending = false;
+        if (live) setRecheckingTarget(false);
+      }
+    };
+    void update(false);
+    const timer = setInterval(() => void update(true), 3000);
+    return () => {
+      live = false;
+      setRecheckingTarget(false);
+      clearInterval(timer);
+    };
+  }, [
+    processChoice,
+    selectedPid,
+    serial,
+    packageName,
+    deviceOnline,
+    core,
+    connected,
+    retryPreparation,
+    setScopeError,
+    pageRef,
+  ]);
+
+  const recordRecentTarget = (targetSerial: string, targetPkg: string) => {
+    setRecentTargets(old => {
+      const next = [
+        { serial: targetSerial, package: targetPkg },
+        ...old.filter(t => t.serial !== targetSerial || t.package !== targetPkg),
+      ].slice(0, 8);
+      savePreference('recent-targets', next);
+      return next;
+    });
+  };
+
+  return {
+    devices,
+    setDevices,
+    allDevices,
+    serial,
+    setSerial,
+    selectedDevice,
+    deviceOnline,
+    hasUnauthorizedDevice,
+    hasOfflineDevice,
+    apps,
+    setApps,
+    packageName,
+    setPackageName,
+    foregroundApps,
+    appSearch,
+    setAppSearch,
+    recentTargets,
+    recordRecentTarget,
+    includeSystem,
+    setIncludeSystem,
+    processChoice,
+    setProcessChoice,
+    processCandidates,
+    setProcessCandidates,
+    recheckingTarget,
+    lastDevicesCheck,
+    refreshDevicesNow: async () => {
+      try {
+        const result = await core.command<{ devices: Device[] }>('list_devices');
+        setDevices(result.devices);
+        const onlineDevices = result.devices.filter(d => d.state === 'device');
+        setLastDevicesCheck({
+          at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+          total: result.devices.length,
+          online: onlineDevices.length,
+          error: null,
+        });
+      } catch (e) {
+        setLastDevicesCheck({
+          at: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+          total: 0,
+          online: 0,
+          error: errorText(e),
+        });
+      }
+    },
+    retryPreparation,
+    setRetryPreparation,
+    selectionGeneration,
+    dismissedPrepareError,
+  };
+}

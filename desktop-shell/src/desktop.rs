@@ -43,7 +43,7 @@ async fn select_directory(app: tauri::AppHandle) -> Result<Option<String>, Strin
 }
 #[tauri::command]
 async fn select_archive_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("导入 Perfcat 数据包").add_filter("Perfcat 数据包", &["aprof"]).blocking_pick_file()
+    tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("导入 PerfCat 数据包").add_filter("PerfCat 数据包", &["aprof"]).blocking_pick_file()
         .map(|file| file.into_path().map(|path| path.to_string_lossy().to_string()).map_err(|e| e.to_string())).transpose())
         .await.map_err(|e| e.to_string())?
 }
@@ -56,17 +56,78 @@ fn owned_query(bridge: &Bridge, name: &str, payload: Value) -> Result<Value, Str
     Ok(response["result"].clone())
 }
 
+#[cfg(windows)]
+fn open_in_shell(path: &Path, error_message: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name="shell32")]
+    extern "system" { fn ShellExecuteW(hwnd:isize,verb:*const u16,file:*const u16,parameters:*const u16,directory:*const u16,show:i32)->isize; }
+    let wide:Vec<u16>=path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let verb:Vec<u16>="open\0".encode_utf16().collect();
+    let result=unsafe{ShellExecuteW(0,verb.as_ptr(),wide.as_ptr(),std::ptr::null(),std::ptr::null(),1)};
+    if result<=32{return Err(error_message.into());}
+    Ok(())
+}
+
 #[tauri::command]
 async fn open_export(job_id: String, kind: String, state: State<'_, Bridge>) -> Result<(), String> {
     let bridge=state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let result=owned_query(&bridge,"get_export",json!({"job_id":job_id}))?;
         let path=crate::published::export_path(&result,&kind)?;
-        #[cfg(windows)] { use std::os::windows::ffi::OsStrExt; #[link(name="shell32")] extern "system" {fn ShellExecuteW(hwnd:isize,verb:*const u16,file:*const u16,parameters:*const u16,directory:*const u16,show:i32)->isize;}
-            let wide:Vec<u16>=path.as_os_str().encode_wide().chain(Some(0)).collect();let verb:Vec<u16>="open\0".encode_utf16().collect();let result=unsafe{ShellExecuteW(0,verb.as_ptr(),wide.as_ptr(),std::ptr::null(),std::ptr::null(),1)};if result<=32{return Err("系统未能打开报告，请检查文件关联".into());}
-        }
+        #[cfg(windows)]
+        open_in_shell(&path,"系统未能打开报告，请检查文件关联")?;
         Ok(())
     }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn open_save_directory(state: State<'_, Bridge>) -> Result<(), String> {
+    let bridge=state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot=bridge.snapshot();
+        let path=crate::published::save_directory_path(&snapshot)?;
+        #[cfg(windows)]
+        open_in_shell(&path,"系统未能打开本地数据目录")?;
+        Ok(())
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn adb_status(paths: State<'_, HostPaths>) -> Result<crate::diagnostics::AdbStatus, String> {
+    let adb = paths.adb.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::diagnostics::check_adb_status(adb.as_deref()))
+        .await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_diagnostics_bundle(
+    app: tauri::AppHandle,
+    state: State<'_, Bridge>,
+    paths: State<'_, HostPaths>,
+) -> Result<crate::diagnostics::DiagnosticsBundleResult, String> {
+    let bridge = state.inner().clone();
+    let data_dir = paths.data_dir.clone();
+    let reports_dir = paths.reports_dir.clone();
+    let adb = paths.adb.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = bridge.snapshot();
+        let host = serde_json::to_value(bridge.status()).unwrap_or(Value::Null);
+        let adb_info = crate::diagnostics::check_adb_status(adb.as_deref());
+        let result = crate::diagnostics::export_diagnostics_bundle(&data_dir, &reports_dir, &snapshot, &host, &adb_info)?;
+        audit(&app, "export_diagnostics_bundle", json!({"files": result.files.len()}));
+        Ok(result)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_diagnostics_directory(paths: State<'_, HostPaths>) -> Result<(), String> {
+    let dir = paths.reports_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建或访问诊断输出目录：{e}"))?;
+        #[cfg(windows)]
+        open_in_shell(&dir, "系统未能打开诊断日志包目录")?;
+        Ok(())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -109,6 +170,7 @@ fn launch_config(app: &tauri::AppHandle) -> Result<LaunchConfig, String> {
 #[derive(Clone)]
 struct ExitPermit(Arc<AtomicBool>);
 struct CloseHandshake(Arc<AtomicU64>);
+struct HostPaths { data_dir: PathBuf, adb: Option<PathBuf>, reports_dir: PathBuf }
 struct HostAudit { path: PathBuf, lock: std::sync::Mutex<()> }
 fn audit(app: &tauri::AppHandle, event: &str, details: Value) {
     let Some(audit) = app.try_state::<HostAudit>() else {return};
@@ -142,7 +204,7 @@ fn begin_close(app: &tauri::AppHandle) {
         if native_app.state::<ExitPermit>().0.load(Ordering::Acquire) { return; }
         audit(&native_app,"native_close_fallback",json!({"request_id":id.to_string()}));
         let confirmed = native_app.dialog().message("页面暂时没有响应。可以结束并保存当前测试，并等待导出、导入和记录维护完成后退出；也可以继续使用。保存失败时会保留可恢复记录。")
-            .title("Perfcat · 退出确认")
+            .title("PerfCat · 退出确认")
             .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom("结束并保存后退出".into(),"继续使用".into()))
             .blocking_show();
         audit(&native_app,"native_close_choice",json!({"confirmed":confirmed}));
@@ -157,10 +219,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(ExitPermit(Arc::new(AtomicBool::new(false))))
         .manage(CloseHandshake(Arc::new(AtomicU64::new(0))))
-        .invoke_handler(tauri::generate_handler![core_command,subscribe_snapshot,host_status,request_exit,restart_core,select_directory,select_archive_file,close_dialog_ack,open_export,read_screenshot,record_start_timing])
+        .invoke_handler(tauri::generate_handler![core_command,subscribe_snapshot,host_status,request_exit,restart_core,select_directory,select_archive_file,close_dialog_ack,open_export,open_save_directory,adb_status,export_diagnostics_bundle,open_diagnostics_directory,read_screenshot,record_start_timing])
         .setup(|app| {
             let handle = app.handle().clone();
             let config = launch_config(&handle).map_err(std::io::Error::other)?;
+            let reports_dir = std::env::current_exe().map_err(std::io::Error::other)?.parent().ok_or_else(|| std::io::Error::other("程序目录不可用"))?.join("reports");
+            app.manage(HostPaths { data_dir: config.data_dir.clone(), adb: config.adb.clone(), reports_dir });
             app.manage(HostAudit {path:config.data_dir.join("diagnostics/host.jsonl"),lock:std::sync::Mutex::new(())});
             audit(&handle,"host_started",json!({"embedded_frontend":!tauri::is_dev(),"core_path":config.core,"adb_path":config.adb,"helper_path":config.helper,"data_dir":config.data_dir}));
             let event_app = handle.clone();
@@ -183,7 +247,7 @@ pub fn run() {
                 begin_close(window.app_handle());
             }
         });
-    let app = builder.build(tauri::generate_context!()).expect("无法启动 Perfcat 桌面窗口");
+    let app = builder.build(tauri::generate_context!()).expect("无法启动 PerfCat 桌面窗口");
     app.run(|handle, event| {
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
             audit(handle,"runtime_exit_requested",json!({"permitted":handle.state::<ExitPermit>().0.load(Ordering::Acquire)}));

@@ -7,3 +7,48 @@ export const statisticLabels:Record<string,string>={observed_total:'有效区间
 export function preference<T>(key:string,fallback:T):T {try{return JSON.parse(localStorage.getItem(`perfcat.${key}`)??'null')??fallback;}catch{return fallback;}}
 export function savePreference(key:string,value:unknown){try{localStorage.setItem(`perfcat.${key}`,JSON.stringify(value));}catch{/* View preferences never prevent collection. */}}
 export function rangeText(range:TimeRange|undefined){return range?`${(range.from_ms/1000).toFixed(2)}–${(range.to_ms/1000).toFixed(2)} 秒`:'全程';}
+
+export function formatAxisName(
+  ids: string[],
+  labels: Record<string, string>,
+  units: Record<string, string> = metricUnits,
+): string {
+  if (!ids.length) return '';
+  if (ids.length === 1) {
+    const id = ids[0];
+    const label = (labels[id] ?? id).trim();
+    const unit = (units[id] ?? '').trim();
+    if (!unit) return label;
+    if (label.toUpperCase().includes(unit.toUpperCase())) return label;
+    const paren = label.match(/^(.*?)（([^）]+)）$/);
+    if (paren) {
+      const base = paren[1].trim();
+      const inner = paren[2].trim();
+      const unitParts = unit.split('·').map(p => p.trim()).filter(Boolean);
+      const mergedParts: string[] = [];
+      for (const part of unitParts) {
+        if (inner.includes(part) || part.includes(inner)) continue;
+        // Avoid duplicating near-identical phrasing like 整机占比 vs 整机时间占比
+        if (inner.includes('占比') && part.includes('占比')) continue;
+        mergedParts.push(part);
+      }
+      mergedParts.push(inner);
+      return `${base}（${mergedParts.join(' · ')}）`;
+    }
+    return `${label}（${unit}）`;
+  }
+  if (ids.every(id => id === 'tool_jank' || id === 'tool_big_jank')) {
+    const names = ids.map(id => (labels[id] ?? id).replace(/（[^）]*）/g, '').trim());
+    const unit = (units[ids[0]] ?? '').trim();
+    return unit ? `${names.join(' / ')}（${unit}）` : names.join(' / ');
+  }
+  if (ids.every(id => id === 'app_cpu_normalized' || id === 'system_cpu')) {
+    const names = ids.map(id => (labels[id] ?? id).trim());
+    return `${names.join(' / ')}（%）`;
+  }
+  const names = ids.map(id => (labels[id] ?? id).trim());
+  const unit = (units[ids[0]] ?? '').trim();
+  const joined = names.join(' / ');
+  if (!unit || joined.toUpperCase().includes(unit.toUpperCase())) return joined;
+  return `${joined}（${unit}）`;
+}

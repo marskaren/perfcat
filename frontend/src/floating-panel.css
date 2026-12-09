@@ -1,7 +1,12 @@
 .floating-panel-trigger { border: 0; background: transparent; color: #276ca2; padding: 2px; font-size: 12px; }
 .floating-panel-trigger::before { content: '▸'; margin-right: 4px; }
 .floating-panel-trigger[aria-expanded=true]::before { content: '▾'; }
+.floating-panel-trigger.no-chevron::before { content: none; margin-right: 0; }
 .workstation .floating-panel-trigger { padding: 2px; background: transparent; color: #276ca2; }
+.floating-panel.job-drawer { width: min(750px, calc(100vw - 24px)); }
+.floating-panel.export-overlay { width: min(600px, calc(100vw - 24px)); }
+.floating-panel.export-overlay .export-panel { border: 0; margin: 0; padding: 0; box-shadow: none; }
+.floating-panel.job-drawer .panel { padding: 12px; }
 .floating-panel {
   position: fixed;
   inset: auto;

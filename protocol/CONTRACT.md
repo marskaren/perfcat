@@ -98,7 +98,7 @@ Core arguments: `perfcat-core --data-dir PATH [--adb PATH] [--helper PATH]`. Cor
 | list_devices | `{}` | `{devices:[{serial,state,model,transport_id}]}` |
 | list_apps | `{serial}` | `{apps:[{package,name,version_name,version_code}],foreground_package}` |
 | select_target | `{serial,package}` | `{target}`; increments target_generation |
-| probe | `{}` | `{capabilities:[{id,name,unit,available,reason,source,period_ms}],target}` |
+| probe | `{}` | `{capabilities:[{id,name,unit,available,reason,reason_code?,source,period_ms}],target}`; `reason_code` may be `"battery_helper_missing"` when power metrics require the optional battery helper APK |
 | start | `{name,selected_metrics:[id],target_fps:null|number,update_expectation:"unknown"|"continuous"|"on_demand"}` | `startOperation` (session_id may be null); accepted != recording |
 | cancel_start | `{}` + start_operation_id | original operation outcome; cannot stop another operation |
 | stop | `{}` + session_id | current/original settlement |
@@ -124,7 +124,7 @@ Core arguments: `perfcat-core --data-dir PATH [--adb PATH] [--helper PATH]`. Cor
 | recover_record | `{record_id,destination_dir?}` | `{job_id,job}`; same local ID, new sealed revision, original retained |
 | preserve_recovery | `{record_id}` | preserved failed record; releases new-session recovery gate |
 | record_disk_usage | `{record_id}` | `{disk_bytes,file_count,retained_version_count,total_version_count,includes_external_exports:false}` |
-| set_save_directory | `{path}` | `{save_directory}`; applies to subsequent new records |
+| set_save_directory | `{path}` or `{reset_default:true}` | `{save_directory}`; applies to subsequent new records; `reset_default:true` clears custom setting and validates default directory |
 | get_storage_status | `{}` | `{available_bytes,capacity_bytes}` decimal strings for current save directory; asynchronous |
 | query_timeline | `{record_id,query_id,from_ms?,to_ms?,metric_ids?,max_points?,pixel_width?,expected_revisions?}` | `{series,gaps,events,collection_events,collection_events_truncated,actual_range,resolution_ms,query_id,source_revisions,max_points,statistics_source:false}` |
 | query_range_summary | `{record_id,query_id,interval?:{from_ms,to_ms},expected_revisions?}` | `{summary,actual_interval,query_id,source_revisions}` from raw facts |

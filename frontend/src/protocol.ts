@@ -4,7 +4,7 @@ import type {FrameTailEvidence} from './FrameTail';
 export const protocolVersion = 1 as const;
 export type MetricId = string;
 export interface StartOperation {start_operation_id:string;session_id:string|null;status:"accepted"|"preparing"|"started"|"cancelling"|"cancelled"|"failed"|"timed_out";phase:string;elapsed_ms:number;ready_metrics:string[];pending_metrics:string[];requested_metrics:string[];reason?:string}
-export interface Capability { state?:"unknown"|"checking"|"supported"|"unsupported"|"transient_error"; id: MetricId; name: string; unit: string; available: boolean; reason: string; source: string; period_ms: number }
+export interface Capability { state?:"unknown"|"checking"|"supported"|"unsupported"|"transient_error"; id: MetricId; name: string; unit: string; available: boolean; reason: string; reason_code?: string; source: string; period_ms: number }
 export interface FrameTarget {mode:'automatic'|'manual';selected_layer:string;active_layer:string;reason:string;candidates:{layer_name:string;layer_id:string;eligible:boolean;owner_verified:boolean;visible:boolean;reason:string;reason_code:string;adapter:string;owner_evidence:string}[]}
 export interface Target { serial: string; package: string; version_name: string | null; version_code: string | null; pid: number | string | null; process_start_ticks: string | null; boot_id: string | null; uid: number | string | null; model: string | null; android_version: string | null; abi: string | null }
 export interface MetricDetail { id?: string; label: string; value: number|string|null; unit: string; health?:string; reason?:string; numeric?:boolean; observation_host_lower_ns?:string; observation_host_upper_ns?:string }
