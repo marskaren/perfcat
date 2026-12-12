@@ -51,9 +51,12 @@ export function validateCustomRange(
 ): { range?: TimeRange; error?: string } {
   const fromTrim = fromText.trim();
   const toTrim = toText.trim();
-  const fromSec = Number(fromTrim === '' ? '0' : fromTrim);
+  if (!fromTrim) return { error: '请输入区间起点秒数' };
+  const fromSec = Number(fromTrim);
   const toSec = Number(toTrim);
   if (!toTrim) return { error: '请输入区间终点秒数' };
+  if (fromSec < 0 || toSec < 0) return { error: '起止时间不能为负数' };
+  if (toSec > 28800) return { error: '终点时间不能超过 8 小时' };
   const range = { from_ms: Math.round(fromSec * 1000), to_ms: Math.round(toSec * 1000) };
   const error = rangeError(range, durationMs);
   return error ? { error } : { range };
@@ -340,6 +343,7 @@ export function useCompareSlots({
 
   return {
     slots,
+    generation: () => slotGen.current.a + slotGen.current.b,
     selectSlot,
     setSlotFromDetail,
     clearSlot,

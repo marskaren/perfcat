@@ -17,9 +17,9 @@ export function SceneConditions({enabled,value,onApply}:{enabled:boolean;value:C
   return <><button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={()=>{setDraftEnabled(enabled);setDraft({...value});setOpen(true);}}>场景条件{enabled?' · 已配置':''}</button>{open&&createPortal(<dialog ref={dialog} className="scene-conditions-dialog" aria-labelledby="scene-conditions-title" aria-describedby="scene-conditions-description" onCancel={e=>{e.preventDefault();close();}} onClose={()=>setOpen(false)} onClick={e=>{if(e.target===e.currentTarget){const box=e.currentTarget.getBoundingClientRect();if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)close();}}}>
     <form onSubmit={e=>{e.preventDefault();onApply(draftEnabled,draft);close();}}>
       <header><h2 id="scene-conditions-title">场景条件</h2><button type="button" aria-label="关闭场景条件" onClick={close}>关闭</button></header>
-      <div className="scene-conditions-body"><p id="scene-conditions-description">保存后，在下一次点击“标点”时生效。这里填写的条件不会修改游戏设置。</p>
+      <div className="scene-conditions-body"><p id="scene-conditions-description">下次标点生效，不修改游戏设置。</p>
         <label className="scene-conditions-toggle"><input type="checkbox" autoFocus checked={draftEnabled} onChange={e=>setDraftEnabled(e.target.checked)}/>本次切换同时修改条件</label>
-        <p className="scene-conditions-hint">不勾选时，新 Label 沿用上一段条件。</p>
+        {!draftEnabled&&<p className="scene-conditions-hint">沿用上一段条件</p>}
         <fieldset disabled={!draftEnabled}><legend>下一段测试条件</legend><ConditionFields value={draft} onChange={setDraft}/></fieldset>
       </div>
       <footer><button type="button" onClick={close}>取消</button><button type="submit" className="primary">保存条件</button></footer>

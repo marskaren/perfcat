@@ -1,4 +1,5 @@
 import {number,seconds,relative,metricTitle,metricHint,filename,sourceDescription} from './format.js';
+import {comparisonNotes} from '../comparison-notes';
 import {drawChart} from './charts.js';
 const yieldChannel=new MessageChannel(),pendingTurns=[];yieldChannel.port1.onmessage=()=>pendingTurns.shift()?.();
 const pause=()=>new Promise(resolve=>{pendingTurns.push(resolve);yieldChannel.port2.postMessage(0);});
@@ -45,7 +46,12 @@ export async function renderReport(model,{width=1600,scope='full',rows=[],check=
   await newPage();
   text('所选范围合计',{size:23,bold:true});
   for(let i=0;i<model.results.length;i++){const r=model.results[i];for(const[id,stat,label]of model.columns){await room(85);const m=r.summary.metrics[id];text(`${model.mode==='compare'?i?'B · ':'A · ':''}${label}：${number(m?.[stat])} ${m?.unit||''}`,{size:19,bold:true});text(metricHint(m,stat),{size:14,tint:'#61758a'});}}
-  if(model.comparison){text('比较结果 · B − A',{size:23,bold:true});for(const row of model.comparison.metrics){await room(120);text(`${metricTitle(row.metric_id,model.results[0].summary)} · A ${number(row.a)} / B ${number(row.b)} / 差 ${number(row.delta)} ${row.unit} / 相对 ${row.relative_delta===null?'—':number(row.relative_delta)+'%'}`,{size:17,bold:true});text(`${{comparable:'可比较',observation:'仅供观察',incompatible:'不可比较'}[row.level]} · ${row.reason}`,{size:13,tint:'#61758a'});}await room(80);text(model.comparison.notice,{size:14,tint:'#986217'});}
+  if(model.comparison){
+    const notes=comparisonNotes(model.comparison.metrics);
+    await room(180);
+    text('比较结果 · B − A',{size:23,bold:true});
+    if(notes.shared)text('共同限制 · '+notes.shared,{size:13,tint:'#61758a'});
+    for(const [i,row] of model.comparison.metrics.entries()){await room(120);text(`${metricTitle(row.metric_id,model.results[0].summary)} · A ${number(row.a)} / B ${number(row.b)} / 差 ${number(row.delta)} ${row.unit} / 相对 ${row.relative_delta===null?'—':number(row.relative_delta)+'%'}`,{size:17,bold:true});text(`${{comparable:'可比较',observation:'仅供观察',incompatible:'不可比较'}[row.level]}${notes.individual[i]?' · '+notes.individual[i]:''}`,{size:13,tint:'#61758a'});}await room(80);text(model.comparison.notice,{size:14,tint:'#986217'});}
   for(const id of model.metrics){await room(330);text(`${metricTitle(id,model.results[0].summary)} · ${model.results[0].summary.metrics[id]?.unit||(id==='frame_interval'?'ms':'')}`,{size:20,bold:true});const chart=document.createElement('canvas');Object.defineProperty(chart,'clientWidth',{value:body/scale});drawChart(chart,[{points:model.projections[0].series[id]||[],segments:model.projections[0].segments,dashed:!!model.projections[1]},...(model.projections[1]?[{points:model.projections[1].series[id]||[],segments:model.projections[1].segments}]:[])],domain,{axis,height:240,software:true,pixelRatio:scale});ctx.drawImage(chart,margin,y,body,240*scale);y+=260*scale;chart.width=chart.height=1;await pause();check();}
   text('逐 Label 统计 · 全部所选行',{size:23,bold:true});
   let tablePage=-1;

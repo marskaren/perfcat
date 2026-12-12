@@ -11,7 +11,7 @@ import type { ExportJob } from './protocol';
 import { useRecordView } from './hooks/useRecordViews';
 import { useLiveAnalysis } from './hooks/useRangeAnalysis';
 import { useSavedResult } from './hooks/useSavedResult';
-import { MetricWorkspace } from './MetricWorkspace';
+import { MetricWorkspace, outsideComparisonRange } from './MetricWorkspace';
 import { StartupLoading } from './StartupLoading';
 import { CaptureProgress } from './CaptureProgress';
 import { LiveFrameCounts } from './LiveFrameCounts';
@@ -26,7 +26,7 @@ import type { TimeRange } from './workspace-model';
 import { ImportRecordForm } from './HistoryActions';
 import type { AuxJob } from './HistoryActions';
 import { SceneConditions } from './SceneActions';
-import { ReportSelection } from './ReportSelection';
+import { ReportSelection, exportScope } from './ReportSelection';
 import { useReportOptions } from './hooks/useReportOptions';
 import { projectMetrics, summaryIds, componentLabels } from './metric-components';
 import {
@@ -39,7 +39,6 @@ import {
 import type { PageId } from './constants';
 import { NoticeBanner } from './components/NoticeBanner';
 import { ConfirmDialog } from './components/ConfirmDialog';
-import { PrepareEmptyGuide } from './components/EmptyGuide';
 import { ResultToolbarActions, ResultToolbarHeading } from './components/ResultToolbar';
 import { TopBar } from './layout/TopBar';
 import { StatusBar } from './layout/StatusBar';
@@ -206,7 +205,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           : !deviceTarget.confirmed ? '请等待当前目标核实成功' : !selected.length
             ? '至少选择一项采集指标'
             : unavailable.length === selected.length
-              ? '当前所选指标均已确认不支持，请调整指标或重新检查'
+              ? '所选项均不支持，请改选或重新检查'
               : targetFps.trim() && !(Number(targetFps) > 0 && Number(targetFps) <= 480)
                 ? '目标帧率应大于 0 且不超过 480'
                 : (strictStart || selected.length === 1) &&
@@ -216,10 +215,17 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   : !s?.allowed_actions.start?.enabled
                     ? s?.allowed_actions.start?.reason || '准备条件尚未满足'
                     : '';
-  const startButtonLabel =
-    deviceTarget.confirmed && !strictStart && unavailable.length && unavailable.length < selected.length
-      ? '开始测试（采集可用项）'
-      : '开始测试';
+  const failedChecks = selected.filter(id => capMap.get(id)?.state === 'transient_error').length;
+  const startHint = (() => {
+    if (startReason) return '';
+    const exceptions = [
+      unavailable.length ? `${unavailable.length} 项不支持` : '',
+      failedChecks ? `${failedChecks} 项待复查` : '',
+    ].filter(Boolean).join('，');
+    if (strictStart) return [exceptions, '开始时复查，全部就绪后计时'].filter(Boolean).join(' · ');
+    if (unavailable.length) return `${exceptions} · 先采可用项，保留缺失原因`;
+    return failedChecks ? `${failedChecks} 项检查失败，开始时复查` : '';
+  })();
   const readySummaryText = useMemo(() => {
     if (startReason) return startReason;
     const transport =
@@ -227,7 +233,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     const deviceModel =
       s?.target?.model || deviceTarget.selectedDevice?.model || deviceTarget.serial;
     const versionText = s?.target?.version_name ? ` v${s.target.version_name}` : '';
-    return `已就绪：${deviceModel} (${transport}) · ${deviceTarget.packageName}${versionText} · 已选 ${selected.length} 项指标`;
+    return `${deviceModel} (${transport}) · ${deviceTarget.packageName}${versionText}`;
   }, [
     startReason,
     deviceTarget.serial,
@@ -235,15 +241,17 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     deviceTarget.packageName,
     s?.target?.model,
     s?.target?.version_name,
-    selected.length,
   ]);
 
-  const [sidebarWidth, setSidebarWidth] = useState(() =>
-    preference('sidebar-width', window.innerWidth >= 1600 ? 300 : 240),
-  );
-  const [collapsed, setCollapsed] = useState(() =>
-    preference('sidebar-collapsed', window.innerWidth < 560),
-  );
+  const [expandedReplay, setExpandedReplay] = useState(false);
+  const [listHeight, setListHeight] = useState(() => preference('history-height', 240));
+  const [targetWidth, setTargetWidth] = useState(() => preference('target-width', 370));
+  const [compact, setCompact] = useState(() => window.innerWidth < 1200 || window.innerHeight < 650);
+  useEffect(() => {
+    const resize = () => setCompact(window.innerWidth < 1200 || window.innerHeight < 650);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
   const [showJobs, setShowJobs] = useState(false);
   const [newTest, setNewTest] = useState(false);
   const [visibleChartMetrics, setVisibleChartMetrics] = useState<string[]>([]);
@@ -616,7 +624,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     prepareBusy,
   ]);
 
-  const lifecycleText = operationPreparing
+  const lifecycleText = starting
     ? '采集准备中'
     : s
       ? lifecycleNames[s.lifecycle]
@@ -650,7 +658,6 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       : selected;
   const workingLabels = showingLive ? liveLabels : activeDetail ? historyLabels : names;
 
-  const hasSidebar = (page === 'prepare' && !awaitingResult) || page === 'history';
   const [inspectorPrefs, setInspectorPrefs] = useState<
     Partial<Record<'prepare' | 'history' | 'compare', boolean>>
   >(() => {
@@ -667,7 +674,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const hasInspectorData = showingLive || showingResult;
   const inspectorOpen =
     hasInspectorData && !preparing && page !== 'diagnostics' &&
-    (inspectorPrefs[page] !== undefined ? inspectorPrefs[page]! : hasInspectorData);
+    (inspectorPrefs[page] ?? (!compact && (page !== 'compare' || compareViewTab === 'chart')));
   const setPageInspectorOpen = (next: boolean) => {
     if (page === 'diagnostics') return;
     setInspectorPrefs(old => ({ ...old, [page]: next }));
@@ -678,15 +685,45 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const showHistoryEmptyMain = page === 'history' && !historyView && !historyState.records.length &&
     historyState.historyLoadedOnce && !historyState.historyLoading && !historyState.historyError &&
     !historyState.hasActiveFilters && !historyState.filterChanging;
-  const showCompareEmptyMain = page === 'compare' && !compareHasBoth;
+  const showCompareEmptyMain = page === 'compare' && (!compareHasBoth || !compareState.slots.a?.detail || !compareBDetail);
+  const showList = page === 'history' && !(expandedReplay && historyView);
+  useEffect(() => {
+    if (!historyView || page !== 'history') setExpandedReplay(false);
+  }, [historyView?.detail.record.id, page]);
 
+  // Consume an explicit two-record request once, after both reads have settled.
+  const pendingPair = useRef<null | {
+    a: string; b: string; generation: number; instance?: string; parameters: string;
+  }>(null);
+  const pairParameters = JSON.stringify([compareState.compareStatistic, regression]);
+  useEffect(() => {
+    const intent = pendingPair.current;
+    if (!intent) return;
+    const { a, b } = compareState.slots;
+    if (page !== 'compare' || s?.core_instance_id !== intent.instance || !state.connected ||
+        intent.parameters !== pairParameters || intent.generation !== compareState.generation() ||
+        !a || !b || a.recordId !== intent.a || b.recordId !== intent.b ||
+        a.rangeSource !== 'whole' || b.rangeSource !== 'whole') {
+      pendingPair.current = null;
+      return;
+    }
+    if (a.loading || b.loading) return;
+    pendingPair.current = null;
+    if (!compareState.ready || compareBusy) return;
+    void act('compare', async () => {
+      if (await compareState.run() && pageRef.current === 'compare') setCompareViewTab('table');
+    }, 'compare');
+  }, [page, state.connected, s?.core_instance_id, compareState, compareBusy, act, pairParameters]);
+
+  const rangeWarning = page === 'compare' && pageError === outsideComparisonRange ? pageError : null;
   const shellClasses = [
     'app-shell',
     'workstation',
     `shell-${page}`,
     inspectorOpen ? 'inspector-open' : '',
-    hasSidebar && collapsed ? 'sidebar-collapsed' : '',
-    !hasSidebar ? 'no-sidebar' : '',
+    'no-sidebar',
+    showPrepareGuide ? 'setup-mode' : '',
+    showList ? 'list-visible' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -704,20 +741,18 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     ? isConnecting && !connectTimedOut
       ? '正在启动采集服务…'
       : '采集服务未连接'
-    : operationPreparing || pendingStart
-      ? '采集准备中'
-      : statusSession && s?.persistence === 'committed'
-        ? '本地保存已确认'
-        : statusSession && s?.persistence === 'failed'
-          ? '本地保存失败，原始记录已保留'
-          : running
-            ? '本地采集进行中'
-            : '采集服务已连接';
+    : statusSession && s?.persistence === 'committed'
+      ? '本地保存已确认'
+      : statusSession && s?.persistence === 'failed'
+        ? '本地保存失败，原始记录已保留'
+        : !starting && statusSession && s?.persistence === 'writing'
+          ? '本地写入中'
+          : '采集服务已连接';
 
   const exportTargetDetail = compareState.comparisonExport ? compareBDetail : activeDetail;
 
   return (
-    <div className={shellClasses} style={{ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties}>
+    <div className={shellClasses} style={{ '--list-height': listHeight + 'px', '--target-width': targetWidth + 'px' } as CSSProperties}>
       {state.closeRequested && (
         <div className="modal-backdrop">
           <section
@@ -831,20 +866,15 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       <TopBar
         page={page}
         onNavigate={setPage}
-        running={running}
+        running={running || starting}
         lifecycleText={lifecycleText}
         currentElapsedMs={currentElapsedMs}
       />
 
-      {hasSidebar && (
-        <aside
-          className="target-sidebar"
-          aria-label={page === 'prepare' ? '设备与采集设置' : '本地记录'}
-        >
-          <div className="sidebar-heading">
-            <b>{page === 'prepare' ? (showingResult?'测试结果':'设备与应用') : '本地记录'}</b>
-            <div className="sidebar-heading-actions">
-              {page === 'history' && !collapsed && (
+      {page === 'history' && (
+        <aside className="record-browser" aria-label="本地记录" hidden={!showList}>
+          <div className="library-heading">
+            <h2>测试记录</h2>
                 <FloatingPanel
                   label="导入记录"
                   trigger="+ 导入"
@@ -863,113 +893,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     }}
                   />
                 </FloatingPanel>
-              )}
-              <button
-                onClick={() => {
-                  setCollapsed(v => !v);
-                  savePreference('sidebar-collapsed', !collapsed);
-                }}
-              >
-                {collapsed ? '展开' : '收起侧栏'}
-              </button>
-            </div>
           </div>
-          <div className="sidebar-content">
-            {page==='prepare' && showingResult && activeDetail ? (
-              <section className="panel">
-                <h3>已保存的采集配置</h3>
-                <p>{activeDetail.record.target?.model} · {activeDetail.record.target?.package}</p>
-                <p>{activeDetail.record.selected_metrics.length} 项采集指标</p>
-                <ul>{activeDetail.record.selected_metrics.map(id=><li key={id}>{names[id]??id}</li>)}</ul>
-              </section>
-            ) : page === 'prepare' ? (
-              <PrepareSidebar
-                core={core}
-                snapshot={locked||deviceTarget.confirmed||showingResult?s:s?{...s,target:null,capabilities:[],frame_target:undefined}:s}
-                connected={state.connected}
-                locked={locked}
-                preparing={preparing}
-                statusSession={statusSession}
-                prepareBusy={prepareBusy}
-                devices={deviceTarget.devices}
-                setDevices={deviceTarget.setDevices}
-                serial={deviceTarget.serial}
-                setSerial={deviceTarget.setSerial}
-                selectedDevice={deviceTarget.selectedDevice}
-                deviceOnline={deviceTarget.deviceOnline}
-                hasUnauthorizedDevice={deviceTarget.hasUnauthorizedDevice}
-                hasOfflineDevice={deviceTarget.hasOfflineDevice}
-                apps={deviceTarget.apps}
-                setApps={deviceTarget.setApps}
-                packageName={deviceTarget.packageName}
-                setPackageName={deviceTarget.setPackageName}
-                foregroundApps={deviceTarget.foregroundApps}
-                appSearch={deviceTarget.appSearch}
-                setAppSearch={deviceTarget.setAppSearch}
-                recentTargets={deviceTarget.recentTargets}
-                includeSystem={deviceTarget.includeSystem}
-                setIncludeSystem={deviceTarget.setIncludeSystem}
-                setProcessChoice={deviceTarget.setProcessChoice}
-                processCandidates={deviceTarget.processCandidates}
-                setProcessCandidates={deviceTarget.setProcessCandidates}
-                recheckingTarget={deviceTarget.recheckingTarget}
-                selectionGeneration={deviceTarget.selectionGeneration}
-                setRetryPreparation={deviceTarget.setRetryPreparation}
-                onClearDetail={clearEnded}
-                onPrepareError={msg => setScopeError('prepare', msg)}
-                onSelectWindow={layer =>
-                  void act(
-                    'window',
-                    async () => {
-                      await core.command('select_window', { layer_name: layer });
-                      deviceTarget.confirm();
-                    },
-                    'prepare',
-                  )
-                }
-                onProbe={() =>
-                  void act(
-                    'probe',
-                    async () => {
-                      if (!deviceTarget.confirmed || !s?.target) {
-                        deviceTarget.setRetryPreparation(n => n + 1);
-                        return;
-                      }
-                      await core.command('probe');
-                    },
-                    'prepare',
-                  )
-                }
-                selected={selected}
-                setSelected={setSelected}
-                selectedLive={selectedLive}
-                capMap={capMap}
-                unavailable={unavailable}
-                strictStart={strictStart}
-                setStrictStart={setStrictStart}
-                samplePeriod={samplePeriod}
-                setSamplePeriod={setSamplePeriod}
-                testName={testName}
-                setTestName={setTestName}
-                targetFps={targetFps}
-                setTargetFps={setTargetFps}
-                expectation={expectation}
-                setExpectation={setExpectation}
-                thresholdRules={thresholdRules}
-                setThresholdRules={setThresholdRules}
-                freeSpace={freeSpace}
-                attachmentOptions={attachmentOptions}
-                setAttachmentOptions={setAttachmentOptions}
-                templateName={templateName}
-                setTemplateName={setTemplateName}
-                templates={templates}
-                setTemplates={setTemplates}
-                fpsLow={fpsLow}
-                setFpsLow={setFpsLow}
-                shortcutsEnabled={shortcutsEnabled}
-                setShortcutsEnabled={setShortcutsEnabled}
-              />
-            ) : (
               <HistorySidebar
                 core={core}
                 records={historyState.records}
@@ -999,42 +923,22 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 onCompareTwo={(a, b) => {
                   void compareState.selectSlot('a', a);
                   void compareState.selectSlot('b', b);
+                compareState.setAutoOpenSlot(null);
+                setCompareViewTab('table');
+                pendingPair.current = {
+                  a: a.id, b: b.id, instance: s?.core_instance_id, generation: compareState.generation(),
+                  parameters: pairParameters,
+                };
                   setPage('compare');
                 }}
               />
-            )}
-          </div>
+          <input type="range" aria-label="调整记录列表高度" min={160} max={420}
+            className="list-height" value={listHeight}
+            onChange={e => {
+              setListHeight(Number(e.target.value));
+              savePreference('history-height', Number(e.target.value));
+            }} />
         </aside>
-      )}
-
-      {hasSidebar && !collapsed && (
-        <div
-          className="sidebar-resizer"
-          role="separator"
-          aria-label="目标侧栏宽度"
-          aria-orientation="vertical"
-          aria-valuenow={sidebarWidth}
-          aria-valuemin={200}
-          aria-valuemax={440}
-          tabIndex={0}
-          onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
-          onPointerMove={e => {
-            if (e.currentTarget.hasPointerCapture(e.pointerId))
-              setSidebarWidth(Math.max(200, Math.min(440, e.clientX)));
-          }}
-          onPointerUp={() => savePreference('sidebar-width', sidebarWidth)}
-          onKeyDown={e => {
-            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-              const width = Math.max(
-                200,
-                Math.min(440, sidebarWidth + (e.key === 'ArrowRight' ? 10 : -10)),
-              );
-              setSidebarWidth(width);
-              savePreference('sidebar-width', width);
-              e.preventDefault();
-            }
-          }}
-        />
       )}
 
       {editingLabel && canEditLabel && editingLabel.recordId === recordId && (
@@ -1073,39 +977,47 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               <div className="session-heading">
                 <h2 ref={mainHeadingRef} tabIndex={-1}>
                   {page === 'prepare'
-                    ? operationPreparing || pendingStart
-                      ? '采集准备中'
-                      : showingLive
-                        ? statusSession?.name
-                        : awaitingResult ? '测试已保存' : '开始一次测试'
+                    ? showingLive
+                      ? statusSession?.name || testName.trim() || '当前测试'
+                      : awaitingResult ? '测试已保存' : '测试准备'
                     : page === 'compare'
                       ? 'A / B 对比分析'
                       : '本地测试记录'}
                 </h2>
-                <span title={page === 'prepare' ? s?.target?.package ?? undefined : undefined}>
+                <span id={showPrepareGuide ? 'prepare-target' : undefined} title={page === 'prepare' ? s?.target?.package ?? undefined : undefined}>
                   {page === 'prepare'
                     ? showingLive
-                      ? `${s?.target?.model ?? ''} · ${s?.target?.package ?? ''} · ${lifecycleText}`
+                      ? [s?.target?.model, s?.target?.package].filter(Boolean).join(' · ')
                       : awaitingResult ? s?.session?.name : readySummaryText
                     : page === 'compare'
                       ? compareHasBoth
                         ? `A：${compareState.slots.a?.info?.name ?? compareState.slots.a?.recordId} → B：${compareState.slots.b?.info?.name ?? compareState.slots.b?.recordId} · 差值 B − A`
-                        : '分别选择基线记录 A 与待评估记录 B 进行指标对比'
-                      : '选择左侧记录查看回放与报告'}
+                        : '差值 B − A'
+                      : '本地记录'}
                 </span>
               </div>
             )}
 
-            {page === 'prepare' && !awaitingResult && (showingLive || !activeView) && (
-              <time>
-                {formatDuration(
-                  operationPreparing || pendingStart || showingLive ? currentElapsedMs : recordDuration,
-                )}
-              </time>
+            {page === 'history' && activeView && (
+              <button type="button" aria-expanded={expandedReplay} onClick={() => setExpandedReplay(!expandedReplay)}>
+                {expandedReplay ? '返回列表' : '放大回放'}
+              </button>
+            )}
+            {page === 'prepare' && (showingLive || showingResult) && (
+              <FloatingPanel label="采集配置" trigger="采集配置" className="frozen-config">
+                <h3>{showingLive ? '本次采集目标' : '已保存的采集配置'}</h3>
+                <p>{showingLive ? s?.target?.package : activeDetail?.record.target?.package}</p>
+                <ul>{(showingLive ? selectedLive : activeDetail?.record.selected_metrics ?? []).map(id =>
+                  <li key={id}>{names[id] ?? id}{showingLive && s?.metrics[id]?.reason ? ' · ' + s.metrics[id].reason : ''}</li>)}</ul>
+              </FloatingPanel>
+            )}
+            {showPrepareGuide && startHint && (
+              <span className="limit-note" id="start-hint" role="status">{startHint}</span>
             )}
 
             {page === 'prepare' && !awaitingResult && (showingLive || !activeView) && (
               <div className="capture-action-group">
+              {showingLive && !preparing && (
                 <button
                   className="label-mark-button"
                   title={
@@ -1127,6 +1039,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   </svg>
                   {prepareBusy === 'marker' ? '正在标点…' : '标点'}
                 </button>
+              )}
                 {locked && <span className="toolbar-divider" aria-hidden="true" />}
                 {locked ? (
                   operationPreparing || s?.lifecycle === 'starting' || pendingStart ? (
@@ -1155,11 +1068,11 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 ) : (
                   <button
                     className="primary"
-                    title={startReason || undefined}
+                    aria-describedby={startReason ? 'prepare-target' : startHint ? 'start-hint' : undefined}
                     onClick={() => void start()}
                     disabled={!!startReason}
                   >
-                    {startButtonLabel}
+                    开始测试
                   </button>
                 )}
               </div>
@@ -1256,6 +1169,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               </div>
             )}
 
+            {hasInspectorData && !preparing && (
             <button
               type="button"
               className={`inspector-toggle ${inspectorOpen ? 'active' : ''}`}
@@ -1267,6 +1181,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 ? `区间统计 · ${rangeText(activeAppliedRange)}`
                 : '区间统计'}
             </button>
+            )}
           </div>
         )}
 
@@ -1279,7 +1194,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               </button>
             </NoticeBanner>
           )}
-          {pageError && pageError !== hostError && (
+          {pageError && pageError !== hostError && !rangeWarning && (
             <NoticeBanner tone="danger">
               <span>{pageError}</span>
               <div className="notice-actions">
@@ -1384,6 +1299,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
 
             {page === 'compare' && (
               <CompareWorkspace
+                rangeWarning={rangeWarning}
+                dismissRangeWarning={() => setScopeError('compare', null)}
                 core={core}
                 connected={state.connected}
                 slots={compareState.slots}
@@ -1445,7 +1362,13 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 onOpenChange={setShowExport}
               >
                 <div className="export-panel">
-                  <p>自动保存到程序目录下的 reports，每次导出创建独立文件夹。</p>
+                  <div className="export-source">
+                    {compareState.comparisonExport && compareState.slots.a && (
+                      <p>A · {compareState.slots.a.info?.name} · {exportSelection.enabled ? '按 Label 选择' : rangeText(compareState.slots.a.range)}</p>
+                    )}
+                    <p>{compareState.comparisonExport ? 'B · ' : ''}{exportTargetDetail.record.name} · {exportSelection.enabled ? '按 Label 选择' : rangeText(activeAppliedRange)}</p>
+                    <small>每次导出保存到 reports 下的独立文件夹</small>
+                  </div>
                   <ReportSelection
                     core={core}
                     detail={exportTargetDetail}
@@ -1460,7 +1383,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                       checked={includeShots}
                       onChange={e => setIncludeShots(e.target.checked)}
                     />
-                    携带截图（按各自报告范围）
+                    携带范围内截图
                   </label>
                   <label>
                     携带设备日志
@@ -1471,7 +1394,12 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     </select>
                   </label>
                   <div className="actions">
-                    <button onClick={() => void beginExport()} disabled={exportDisabled} aria-busy={exportPending}>
+                    <small id="export-scope" role="status" className="export-scope">
+                      {exportScope(exportSelection.enabled, exportSelection.selectedOnly,
+                        !!activeAppliedRange || (compareState.comparisonExport && !!compareState.slots.a?.range),
+                        includeShots, includeLogs)}
+                    </small>
+                    <button aria-describedby="export-scope" onClick={() => void beginExport()} disabled={exportDisabled} aria-busy={exportPending}>
                       {exportPending ? '正在提交导出…' : '导出 HTML 与 Excel'}
                     </button>
                   </div>
@@ -1489,7 +1417,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     : undefined
               }
             />
-            {showingLive && statusSession && s && <CaptureProgress snapshot={s} labels={names} />}
+            {showingLive && !preparing && statusSession && s && <CaptureProgress snapshot={s} labels={names} />}
 
             {awaitingResult ? (
               <section className="prepare-empty-guide" aria-label="读取保存结果">
@@ -1508,6 +1436,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               </section>
             ) : preparing ? (
               <StartupLoading
+                session={statusSession}
+                operation={operationPreparing ? s?.start_operation : undefined}
                 progress={
                   operationPreparing
                     ? s?.start_operation ?? undefined
@@ -1525,37 +1455,98 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 labels={names}
               />
             ) : showPrepareGuide ? (
-              <PrepareEmptyGuide
+              <section className="prepare-layout" aria-label="设备与采集设置">
+              <PrepareSidebar
+                core={core}
+                snapshot={locked||deviceTarget.confirmed||showingResult?s:s?{...s,target:null,capabilities:[],frame_target:undefined}:s}
                 connected={state.connected}
-                deviceOnline={deviceTarget.deviceOnline}
+                locked={locked}
+                preparing={preparing}
+                statusSession={statusSession}
+                prepareBusy={prepareBusy}
+                devices={deviceTarget.devices}
+                lastDevicesCheck={deviceTarget.lastDevicesCheck}
+                openDiagnostics={() => setPage('diagnostics')}
+                setDevices={deviceTarget.setDevices}
+                serial={deviceTarget.serial}
+                setSerial={deviceTarget.setSerial}
                 selectedDevice={deviceTarget.selectedDevice}
+                deviceOnline={deviceTarget.deviceOnline}
                 hasUnauthorizedDevice={deviceTarget.hasUnauthorizedDevice}
                 hasOfflineDevice={deviceTarget.hasOfflineDevice}
-                serial={deviceTarget.serial}
+                apps={deviceTarget.apps}
+                setApps={deviceTarget.setApps}
                 packageName={deviceTarget.packageName}
-                target={s?.target ?? null}
+                setPackageName={deviceTarget.setPackageName}
+                foregroundApps={deviceTarget.foregroundApps}
+                appSearch={deviceTarget.appSearch}
+                setAppSearch={deviceTarget.setAppSearch}
+                recentTargets={deviceTarget.recentTargets}
+                includeSystem={deviceTarget.includeSystem}
+                setIncludeSystem={deviceTarget.setIncludeSystem}
+                setProcessChoice={deviceTarget.setProcessChoice}
+                processCandidates={deviceTarget.processCandidates}
+                setProcessCandidates={deviceTarget.setProcessCandidates}
                 recheckingTarget={deviceTarget.recheckingTarget}
-                selectedCount={selected.length}
-                startReason={startReason}
-                onStart={() => void start()}
-                onFocusStep={step => {
-                  if (collapsed) {
-                    setCollapsed(false);
-                    savePreference('sidebar-collapsed', false);
-                  }
-                  requestAnimationFrame(() => {
-                    const id =
-                      step === 'device'
-                        ? 'prepare-device-section'
-                        : step === 'app'
-                          ? 'prepare-app-section'
-                          : 'prepare-metrics-section';
-                    const section = document.getElementById(id);
-                    section?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                    section?.querySelector<HTMLElement>('select,input,button')?.focus();
-                  });
-                }}
+                selectionGeneration={deviceTarget.selectionGeneration}
+                setRetryPreparation={deviceTarget.setRetryPreparation}
+                onClearDetail={clearEnded}
+                onPrepareError={msg => setScopeError('prepare', msg)}
+                onSelectWindow={layer =>
+                  void act(
+                    'window',
+                    async () => {
+                      await core.command('select_window', { layer_name: layer });
+                      deviceTarget.confirm();
+                    },
+                    'prepare',
+                  )
+                }
+                onProbe={() =>
+                  void act(
+                    'probe',
+                    async () => {
+                      if (!deviceTarget.confirmed || !s?.target) {
+                        deviceTarget.setRetryPreparation(n => n + 1);
+                        return;
+                      }
+                      await core.command('probe');
+                    },
+                    'prepare',
+                  )
+                }
+                selected={selected}
+                setSelected={setSelected}
+                selectedLive={selectedLive}
+                capMap={capMap}
+                unavailable={unavailable}
+                strictStart={strictStart}
+                setStrictStart={setStrictStart}
+                samplePeriod={samplePeriod}
+                setSamplePeriod={setSamplePeriod}
+                testName={testName}
+                setTestName={setTestName}
+                targetFps={targetFps}
+                setTargetFps={setTargetFps}
+                expectation={expectation}
+                setExpectation={setExpectation}
+                thresholdRules={thresholdRules}
+                setThresholdRules={setThresholdRules}
+                freeSpace={freeSpace}
+                attachmentOptions={attachmentOptions}
+                setAttachmentOptions={setAttachmentOptions}
+                templateName={templateName}
+                setTemplateName={setTemplateName}
+                templates={templates}
+                setTemplates={setTemplates}
+                fpsLow={fpsLow}
+                setFpsLow={setFpsLow}
+                shortcutsEnabled={shortcutsEnabled}
+                setShortcutsEnabled={setShortcutsEnabled}
+                targetWidth={targetWidth}
+                onTargetWidth={width => { setTargetWidth(width); savePreference('target-width', width); }}
               />
+              </section>
             ) : showHistoryEmptyMain ? (
               <section className="prepare-empty-guide" aria-label="历史记录空态">
                 <div className="guide-card history-empty-card">
@@ -1569,10 +1560,6 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                       type="button"
                       disabled={running || !state.connected}
                       onClick={() => {
-                        if (collapsed) {
-                          setCollapsed(false);
-                          savePreference('sidebar-collapsed', false);
-                        }
                         setImportOpen(true);
                       }}
                     >
@@ -1594,19 +1581,10 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   ) : <p role="status">{!state.connected ? '等待采集服务连接…'
                     : historyState.historyLoading || historyState.filterChanging || historyBusy === 'record'
                       ? '正在加载记录…' : !historyState.records.length && historyState.hasActiveFilters
-                        ? '请调整筛选条件后选择记录' : '选择左侧记录查看回放与报告'}</p>}
+                        ? '请调整筛选条件后选择记录' : '本地记录'}</p>}
                 </div>
               </section>
-            ) : showCompareEmptyMain ? (
-              <section className="prepare-empty-guide compare-empty-guide" aria-label="对比分析引导">
-                <div className="guide-card">
-                  <h3>选择两条记录开始对比</h3>
-                  <p className="subtle">
-                    在上方分别选择「基线记录 A」和「待评估记录 B」，即可比较指标均值、分位数、卡顿率并叠加曲线。
-                  </p>
-                </div>
-              </section>
-            ) : page === 'compare' && compareViewTab === 'table' ? null : (
+            ) : showCompareEmptyMain || (page === 'compare' && compareViewTab === 'table') ? null : (
               <MetricWorkspace
                 key={showingLive?'live':page}
                 viewport={showingLive?liveViewport:page==='history'?replayViewport:page==='compare'?compareViewport:endedViewport}
@@ -1649,7 +1627,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 labels={workingLabels}
                 live={showingLive}
                 selection={activeAppliedRange}
-                onSelection={range => void selectRange(range)}
+                onSelection={range => { if (rangeWarning) setScopeError('compare', null); void selectRange(range); }}
                 onVisibleMetricsChange={setVisibleChartMetrics}
                 onError={setActivePageError}
                 compare={

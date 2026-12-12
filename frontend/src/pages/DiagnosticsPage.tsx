@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { errorText } from '../bridge';
 import type { AdbStatus, CoreBridge, DiagnosticsBundleResult } from '../bridge';
 import type { Device, HostStatus, Session, Snapshot } from '../protocol';
+import { capabilityTiming } from '../constants';
 import { SaveDirectory } from '../SaveDirectory';
-import { SectionTitle } from '../components/NoticeBanner';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
 export function DiagnosticsPage({
@@ -32,6 +32,7 @@ export function DiagnosticsPage({
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
 }) {
   const s = snapshot;
+  const [showCleanupHelp, setShowCleanupHelp] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string>('');
   const [storageFree, setStorageFree] = useState<string>('');
@@ -132,9 +133,24 @@ export function DiagnosticsPage({
 
   return (
     <div className="diagnostics-scroll">
-      <SectionTitle tag="运行环境" title="设置与诊断" headingRef={headingRef} />
+      <div className="settings-index">
+        <h2 ref={headingRef} tabIndex={-1}>设置与诊断</h2>
+        <nav aria-label="设置分类">
+          {['数据保存','连接与服务','能力详情','技术诊断'].map((name,index) => (
+            <button key={name} onClick={() => {
+              const section = document.getElementById('settings-' + index);
+              if (section instanceof HTMLDetailsElement) section.open = true;
+              section?.scrollIntoView({block:'start'});
+              section?.focus({preventScroll:true});
+            }}>{name}</button>
+          ))}
+        </nav>
+      </div>
+      <div className="settings-sections">
+        <div id="settings-0" tabIndex={-1}>
       <SaveDirectory core={core} disabled={running || !connected} current={s?.save_directory} />
-      <section className="panel">
+        </div>
+      <section id="settings-1" tabIndex={-1} className="panel">
         <div className="diag-card-head">
           <h3>连接与保存状态</h3>
           {lastRefreshedAt && <span className="subtle">最近刷新：{lastRefreshedAt}</span>}
@@ -143,23 +159,8 @@ export function DiagnosticsPage({
           <button type="button" disabled={refreshing} onClick={() => void handleRefreshStatus()}>
             {refreshing ? '刷新中…' : '刷新状态'}
           </button>
-          <button
-            type="button"
-            disabled={running || restarting}
-            title={running ? '请先结束当前测试' : '重启本地采集服务（不续采旧测试）'}
-            onClick={() => setConfirmRestartOpen(true)}
-          >
-            {restarting ? '重启中…' : '重启采集服务'}
-          </button>
           <button type="button" disabled={adbLoading} onClick={() => void checkAdb()}>
             {adbLoading ? '检测 ADB…' : 'ADB 状态'}
-          </button>
-          <button
-            type="button"
-            disabled={exportingBundle}
-            onClick={() => setConfirmExportOpen(true)}
-          >
-            {exportingBundle ? '打包中…' : '导出诊断日志包'}
           </button>
         </div>
         {running && <p className="subtle">当前正在测试中，请先结束当前测试再重启采集服务。</p>}
@@ -227,7 +228,9 @@ export function DiagnosticsPage({
               type="button"
               className="inline-help-badge"
               aria-label="设备任务清理说明"
-              title="测试结束或取消后，确认已清理部署在手机 /data/local/tmp/perfcat 的临时采集任务"
+              aria-expanded={showCleanupHelp}
+              aria-controls="cleanup-help"
+              onClick={() => setShowCleanupHelp(value => !value)}
             >
               ?
             </button>
@@ -238,8 +241,9 @@ export function DiagnosticsPage({
               : s?.cleanup === 'not_required'
                 ? '无需清理'
                 : '待确认'}
-            <span className="subtle">
-              （测试结束或取消后，确认已清理手机 /data/local/tmp/perfcat 临时任务）
+            {s?.cleanup === 'unconfirmed' && <span> · 请检查设备连接并刷新状态</span>}
+            <span id="cleanup-help" className="subtle" hidden={!showCleanupHelp}>
+              测试结束或取消后，检查手机 /data/local/tmp/perfcat 中的临时任务是否已清理。
             </span>
           </dd>
           <dt>ADB 状态（只读）</dt>
@@ -266,8 +270,26 @@ export function DiagnosticsPage({
             )}
           </dd>
         </dl>
+        <div className="maintenance">
+          <h4>维护</h4>
+          <button
+            type="button"
+            disabled={running || restarting}
+            title={running ? '请先结束当前测试' : '重启本地采集服务（不续采旧测试）'}
+            onClick={() => setConfirmRestartOpen(true)}
+          >
+            {restarting ? '重启中…' : '重启采集服务'}
+          </button>
+          <button
+            type="button"
+            disabled={exportingBundle}
+            onClick={() => setConfirmExportOpen(true)}
+          >
+            {exportingBundle ? '打包中…' : '导出诊断日志包'}
+          </button>
+        </div>
       </section>
-      <section className="panel">
+      <section className="panel" id="settings-2" tabIndex={-1}>
         <h3>能力详情</h3>
         {showCapabilities ? (
           <div className="table-wrap">
@@ -284,7 +306,7 @@ export function DiagnosticsPage({
                   <tr key={c.id}>
                     <td>{c.name}</td>
                     <td>{c.source || '未确定'}</td>
-                    <td>{c.available ? '可用' : c.reason}</td>
+                    <td>{c.available ? c.id === 'fps' ? capabilityTiming(c.id, c.period_ms, c.unit) : '可用' : c.reason}</td>
                   </tr>
                 ))}
               </tbody>
@@ -294,7 +316,7 @@ export function DiagnosticsPage({
           <p className="subtle">未开始检查（请先连接设备并选择目标应用）</p>
         )}
       </section>
-      <details className="panel">
+      <details className="panel" id="settings-3" tabIndex={-1}>
         <summary>技术诊断</summary>
         <p>版本 0.1.0 · 需求基线 1.2 · 协议 1</p>
         <pre>
@@ -311,6 +333,7 @@ export function DiagnosticsPage({
           )}
         </pre>
       </details>
+      </div>
 
       <ConfirmDialog
         open={confirmRestartOpen}

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { FloatingPanel } from '../FloatingPanel';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { errorText } from '../bridge';
 import type { CoreBridge } from '../bridge';
@@ -11,10 +12,13 @@ import type { ThresholdRule } from '../ThresholdSettings';
 import { AttachmentSettings } from '../AttachmentSettings';
 import type { AttachmentOptions } from '../AttachmentSettings';
 import { NoticeBanner } from '../components/NoticeBanner';
-import { savePreference } from '../workspace-model';
+import { StatusBadge } from '../ui/controls';
+import { metricUnits, savePreference } from '../workspace-model';
 import { capabilityTiming, framePreset, names, resourcePreset } from '../constants';
 
 export interface PrepareSidebarProps {
+  targetWidth: number;
+  onTargetWidth: (value: number) => void;
   core: CoreBridge;
   snapshot: Snapshot | null;
   connected: boolean;
@@ -23,6 +27,8 @@ export interface PrepareSidebarProps {
   statusSession?: Session;
   prepareBusy: string | null;
   devices: Device[];
+  lastDevicesCheck?: {error: string | null} | null;
+  openDiagnostics: () => void;
   setDevices: Dispatch<SetStateAction<Device[]>>;
   serial: string;
   setSerial: Dispatch<SetStateAction<string>>;
@@ -107,6 +113,20 @@ function capabilityBadge(
 
 export function PrepareSidebar(p: PrepareSidebarProps) {
   const s = p.snapshot;
+  const enumerationFailed = p.connected && !!p.lastDevicesCheck?.error;
+  const [adbFailure, setAdbFailure] = useState('');
+  // One host check per failure episode, never per polling tick.
+  useEffect(() => {
+    setAdbFailure('');
+    if (!enumerationFailed || typeof p.core.adbStatus !== 'function') return;
+    let active = true;
+    void p.core.adbStatus().then(info => {
+      if (active && !info.ok) setAdbFailure(info.path ? 'ADB 不可用' : '未找到 ADB');
+    }).catch(() => { /* Keep the enumeration error if the host is unreachable. */ });
+    return () => { active = false; };
+  }, [enumerationFailed, p.core]);
+
+  const [recentOpen, setRecentOpen] = useState(false);
   const [wifiOpen, setWifiOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
@@ -145,14 +165,6 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
       ? recentForDevice.filter(t => !p.apps.some(a => a.package === t.package))
       : [];
 
-  const advancedSummaryParts: string[] = [];
-  if (p.attachmentOptions.screenshots !== 'off') advancedSummaryParts.push('已开启截图');
-  if (p.attachmentOptions.logs !== 'off') advancedSummaryParts.push('已开启日志');
-  if (p.strictStart) advancedSummaryParts.push('严格模式');
-  if (p.thresholdRules.length > 0) advancedSummaryParts.push(`${p.thresholdRules.length} 条阈值规则`);
-  if (p.fpsLow !== 55) advancedSummaryParts.push(`FPS 门限 ${p.fpsLow}`);
-  if (s?.frame_target?.selected_layer) advancedSummaryParts.push('已锁定窗口');
-
   const eligibleWindows =
     s?.frame_target?.candidates?.filter(c => c.eligible).length ?? 0;
   const windowNeedsManual =
@@ -184,10 +196,10 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
           <span className="badge available">{p.preparing ? '正在准备所选指标' : '正在采集所选指标'}</span>
         </section>
       ) : (
-        <>
+        <div className="target-column">
           <section className="panel device-panel" id="prepare-device-section">
             <div className="panel-heading compact-heading">
-              <h3>设备</h3>
+              <h3><span className="step">01</span>设备</h3>
               <button
                 type="button"
                 className="text-button wifi-toggle-btn"
@@ -197,13 +209,16 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                 + Wi-Fi 连接
               </button>
             </div>
+            {enumerationFailed && (
+              <div className="device-empty" role="alert">
+                <b>{adbFailure || '设备列表读取失败'}</b>{' '}
+                <button type="button" className="text-button" onClick={p.openDiagnostics}>查看连接诊断</button>
+              </div>
+            )}
             {!p.devices.length && !p.serial ? (
-              <div className="device-empty">
-                <p className="subtle" role="status">
-                  未检测到设备 · 正在自动检测
-                </p>
-                <b>连接手机并开启 USB 调试</b>
-                <p>使用数据线连接，在手机弹窗中允许 USB 调试。连接后会自动检查。</p>
+              !enumerationFailed && <div className="device-empty" role="status">
+                {!p.connected ? '等待采集服务连接…' : !p.lastDevicesCheck
+                  ? '正在检测 USB 设备' : '连接手机并开启 USB 调试'}
               </div>
             ) : (
               <label className="compact-field">
@@ -290,7 +305,22 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
 
           <section className="panel app-panel" id="prepare-app-section">
             <div className="panel-heading compact-heading">
-              <h3>被测应用</h3>
+              <h3><span className="step">02</span>被测应用</h3>
+            {recentForDevice.length > 0 && (
+              <FloatingPanel label="最近使用的目标" trigger="最近使用" className="recent-targets"
+                open={recentOpen} onOpenChange={setRecentOpen}>
+                {recentForDevice.map(t => (
+                  <button
+                    key={t.package}
+                    title={t.package}
+                    disabled={!p.deviceOnline || !!p.prepareBusy || !p.apps.some(a => a.package === t.package)}
+                    onClick={() => { p.setPackageName(t.package); setRecentOpen(false); }}
+                  >
+                    {t.package}
+                  </button>
+                ))}
+              </FloatingPanel>
+            )}
               <label className="inline-choice compact-check">
                 <input
                   type="checkbox"
@@ -387,28 +417,60 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
               </label>
             )}
             {p.recheckingTarget && <p role="status">正在核实目标进程…</p>}
-            {recentForDevice.length > 0 && (
-              <details className="recent-targets">
-                <summary>最近使用的目标</summary>
-                {recentForDevice.map(t => (
-                  <button
-                    key={t.package}
-                    title={t.package}
-                    disabled={!p.deviceOnline || !!p.prepareBusy || !p.apps.some(a => a.package === t.package)}
-                    onClick={() => p.setPackageName(t.package)}
-                  >
-                    {t.package}
-                  </button>
-                ))}
-              </details>
-            )}
           </section>
-        </>
+      <section className="panel">
+        <h3><span className="step">03</span>测试信息</h3>
+        <div className="details-form">
+          <label>
+            测试名称
+            <input
+              value={p.testName}
+              onChange={e => p.setTestName(e.target.value)}
+              placeholder="留空时自动生成"
+              maxLength={200}
+            />
+          </label>
+          <label>
+            目标帧率
+            <input
+              type="number"
+              min="1"
+              max="480"
+              step="1"
+              value={p.targetFps}
+              onChange={e => p.setTargetFps(e.target.value)}
+              placeholder="未知"
+            />
+          </label>
+          <label>
+            画面更新预期
+            <select value={p.expectation} onChange={e => p.setExpectation(e.target.value)}>
+              <option value="unknown">未知</option>
+              <option value="continuous">持续更新</option>
+              <option value="on_demand">按需更新 / 静止画面</option>
+            </select>
+          </label>
+          <label>
+            资源采样周期
+            <select value={p.samplePeriod} onChange={e => p.setSamplePeriod(Number(e.target.value))}>
+              {[500, 1000, 2000].map(ms => (
+                <option key={ms} value={ms}>
+                  {ms} ms
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </section>
+          <label className="column-sizing">目标区宽度
+            <input type="range" min={290} max={480} value={p.targetWidth} onChange={e => p.onTargetWidth(Number(e.target.value))} />
+          </label>
+        </div>
       )}
 
       <section className="panel capture-panel" id="prepare-metrics-section">
         <div className="panel-heading compact-heading">
-          <h3>本次采集指标</h3>
+          <h3><span className="step">04</span>本次采集指标</h3>
           <span className="subtle">已选择 {(p.locked ? p.selectedLive : p.selected).length} 项</span>
         </div>
         <div className="presets">
@@ -424,6 +486,11 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
           >
             仅资源测试
           </button>
+          {!p.locked && !!s?.capabilities.length && p.unavailable.length > 0 && (
+            <button type="button" className="text-button" onClick={() => p.setSelected(old => old.filter(id => !p.unavailable.includes(id)))}>
+              移除不支持项
+            </button>
+          )}
           {!p.locked &&
             p.serial &&
             (p.prepareBusy === 'apps' || p.prepareBusy === 'probe' ? (
@@ -443,6 +510,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
               </button>
             ))}
         </div>
+        <div className="metric-columns" aria-hidden="true"><span>指标名称</span><span>单位</span><span>采集条件 / 原因</span><span>能力</span></div>
         <div className="capability-list">
           {Array.from(
             new Set([
@@ -489,7 +557,12 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                   />
                   <div>
                     <b>{c?.name || names[id] || id}</b>
-                    {detailText && <small>{detailText}</small>}
+                  </div>
+                  <span className="metric-unit">{c?.unit || metricUnits[id] || '—'}</span>
+                  <div className="metric-reason">
+                    <small title={c?.available ? detailText : undefined}>
+                      {c?.available && id === 'fps' ? '逐帧呈现时间戳' : detailText || '—'}
+                    </small>
                     {!p.locked && p.serial && c?.reason_code === 'battery_helper_missing' && (
                       <button
                         type="button"
@@ -504,133 +577,26 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                       </button>
                     )}
                   </div>
-                  <span className={`badge badge-${badge.tone}`} title={badge.title}>
-                    <span className="badge-icon" aria-hidden="true">
-                      {badge.icon}
-                    </span>
+                  <StatusBadge tone={badge.tone} icon={badge.icon} title={badge.title}>
                     {badge.label}
-                  </span>
+                  </StatusBadge>
                 </label>
               );
             })}
         </div>
-        {!p.locked && !!s?.capabilities.length && !!p.unavailable.length && (
-          <NoticeBanner tone="warning">
-            <div>
-              <b>所选指标中有 {p.unavailable.length} 项当前不可用</b>
-              <p>
-                {p.strictStart
-                  ? '严格模式要求全部所选指标可用。'
-                  : `其余 ${p.selected.length - p.unavailable.length} 项会在开始时检查，缺失原因会保留到记录和报告。`}
-              </p>
-            </div>
-            <button onClick={() => p.setSelected(old => old.filter(id => !p.unavailable.includes(id)))}>
-              移除不可用项
-            </button>
-          </NoticeBanner>
-        )}
       </section>
 
-      <section className="panel">
-        <h3>测试信息</h3>
-        <div className="details-form">
-          <label>
-            测试名称
-            <input
-              value={p.testName}
-              onChange={e => p.setTestName(e.target.value)}
-              placeholder="留空时自动生成"
-              maxLength={200}
-            />
-          </label>
-          <label>
-            目标帧率
-            <input
-              type="number"
-              min="1"
-              max="480"
-              step="1"
-              value={p.targetFps}
-              onChange={e => p.setTargetFps(e.target.value)}
-              placeholder="未知"
-            />
-          </label>
-          <label>
-            画面更新预期
-            <select value={p.expectation} onChange={e => p.setExpectation(e.target.value)}>
-              <option value="unknown">未知</option>
-              <option value="continuous">持续更新</option>
-              <option value="on_demand">按需更新 / 静止画面</option>
-            </select>
-          </label>
-          <label>
-            资源采样周期
-            <select value={p.samplePeriod} onChange={e => p.setSamplePeriod(Number(e.target.value))}>
-              {[500, 1000, 2000].map(ms => (
-                <option key={ms} value={ms}>
-                  {ms} ms
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </section>
 
-      <details
-        className="advanced-options"
-        open={advancedOpen}
-        onToggle={e => setAdvancedOpen(e.currentTarget.open)}
-      >
-        <summary>
-          <span>高级选项</span>
-          {advancedSummaryParts.length > 0 && (
-            <small className="advanced-summary-text">{advancedSummaryParts.join(' · ')}</small>
-          )}
-          {advancedWarning && <span className="badge badge-helper">{advancedWarning}</span>}
-        </summary>
-        <div className="advanced-options-body">
-          {p.serial && p.deviceOnline && s?.target && (
-            <WindowSelection
-              target={s?.frame_target}
-              disabled={!!p.prepareBusy || !p.deviceOnline}
-              onSelect={p.onSelectWindow}
-            />
-          )}
-          {p.serial && (
-            <BatteryApiControl
-              key={p.serial}
-              core={p.core}
-              serial={p.serial}
-              disabled={!p.deviceOnline || !!p.prepareBusy}
-            />
-          )}
+      <div className="setup-actions">
           <label className="inline-choice">
             <input
               type="checkbox"
-              checked={p.strictStart}
+              title="全部所选指标可用并就绪后开始" checked={p.strictStart}
               onChange={e => p.setStrictStart(e.target.checked)}
             />
-            严格模式：全部所选指标可用并就绪后开始
+            严格模式
           </label>
-          <label className="inline-choice">
-            <input
-              type="checkbox"
-              checked={p.shortcutsEnabled}
-              onChange={e => p.setShortcutsEnabled(e.target.checked)}
-            />
-            启用单键快捷键（采集中 M 标点 · Shift+S 手动截图）
-          </label>
-          <AttachmentSettings
-            freeSpace={p.freeSpace}
-            value={
-              p.locked && p.statusSession?.attachment_config
-                ? (p.statusSession.attachment_config as AttachmentOptions)
-                : p.attachmentOptions
-            }
-            onChange={p.setAttachmentOptions}
-          />
-          <details className="threshold-group">
-            <summary>统计门限</summary>
+        <FloatingPanel label="统计门限" trigger={'统计门限 · ' + p.fpsLow + ' FPS'} className="threshold-group">
             <label>
               FPS 低值门限
               <input
@@ -653,9 +619,8 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                 savePreference('absolute-thresholds', rules);
               }}
             />
-          </details>
-          <details className="local-templates">
-            <summary>本地采集模板</summary>
+        </FloatingPanel>
+        <FloatingPanel label="本地采集模板" trigger="本地采集模板" className="local-templates">
             <label>
               模板名称
               <input value={p.templateName} onChange={e => p.setTemplateName(e.target.value)} maxLength={80} />
@@ -675,9 +640,48 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                 {name}
               </button>
             ))}
-          </details>
-        </div>
-      </details>
+        </FloatingPanel>
+        <FloatingPanel label="截图与设备日志" trigger={'截图与日志 · ' + (p.attachmentOptions.screenshots === 'off' && p.attachmentOptions.logs === 'off' ? '关' : '开')} className="attachments-options">
+          <AttachmentSettings
+            freeSpace={p.freeSpace}
+            value={
+              p.locked && p.statusSession?.attachment_config
+                ? (p.statusSession.attachment_config as AttachmentOptions)
+                : p.attachmentOptions
+            }
+            onChange={p.setAttachmentOptions}
+          />
+        </FloatingPanel>
+        <FloatingPanel label="窗口、辅助工具与快捷键" trigger={advancedWarning || '更多设置'}
+          className="advanced-options" open={advancedOpen} onOpenChange={setAdvancedOpen}>
+          <div className="advanced-options-body">
+          {p.serial && p.deviceOnline && s?.target && (
+            <WindowSelection
+              target={s?.frame_target}
+              disabled={!!p.prepareBusy || !p.deviceOnline}
+              onSelect={p.onSelectWindow}
+            />
+          )}
+          {p.serial && (
+            <BatteryApiControl
+              key={p.serial}
+              core={p.core}
+              serial={p.serial}
+              disabled={!p.deviceOnline || !!p.prepareBusy}
+            />
+          )}
+          <label className="inline-choice">
+            <input
+              type="checkbox"
+              title="采集中按 M 标点，按 Shift+S 手动截图" checked={p.shortcutsEnabled}
+              onChange={e => p.setShortcutsEnabled(e.target.checked)}
+            />
+            采集快捷键
+            {p.shortcutsEnabled && <small className="subtle">M 标点 · Shift+S 截图</small>}
+          </label>
+          </div>
+        </FloatingPanel>
+      </div>
     </fieldset>
   );
 }

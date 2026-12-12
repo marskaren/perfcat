@@ -1,0 +1,95 @@
+/* Duoasa tokens.json 2b92f48. Opaque WebView2 surfaces keep charts off the compositor. */
+:root {
+  color-scheme: dark;
+  --base: #141414;
+  --chrome: #101010;
+  --surface: #202020;
+  --input: #0f0f0f;
+  --ink: #f5f5f5;
+  --muted: #aaa;
+  --line: rgb(255 255 255 / 10%);
+  --stroke: rgb(255 255 255 / 20%);
+  --blue: #5c94fa;
+  --cyan: #52d1eb;
+  --violet: #ad8fff;
+  --success: #4cdb90;
+  --warning: #fabe52;
+  --error: #ff7a75;
+  --selected: #202d43;
+  --accent:var(--blue);
+  --brand:var(--blue);
+  --brand-hover:#93b9ff;
+  --brand-disabled:#888;
+  --paper:var(--base);
+  --wash:var(--surface);
+  --status-success:var(--success);
+  --status-success-bg:#142f22;
+  --status-warning:var(--warning);
+  --status-warning-bg:#392c17;
+  --status-danger:var(--error);
+  --status-danger-bg:#3b2121;
+  --status-neutral:var(--muted);
+  --status-neutral-bg:var(--surface);
+  --hover: rgb(255 255 255 / 12%);
+  --rest: rgb(255 255 255 / 6%);
+  --press: rgb(255 255 255 / 18%);
+  --small: 8px;
+  --button: 10px;
+  --field: 12px;
+  --dialog: 22px;
+  --gap: 10px;
+  --gutter: clamp(12px, 1.75vw, 24px);
+  --font: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --number: AstaSans, Consolas, monospace;
+  --fast: 140ms ease-out;
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--base);
+  scrollbar-color: #555 transparent;
+  scrollbar-width: thin;
+}
+body {background:var(--base);color:var(--ink);font:13px/1.45 var(--font);font-variant-numeric:tabular-nums}
+body :is(button, input, select, textarea, .file-button) {
+  font:inherit; color:var(--ink); background:var(--input); border:1px solid var(--stroke);
+  min-height:36px; padding:6px 12px; border-radius:var(--field); max-width:100%;
+}
+body :is(button,.file-button) {
+  border-color:transparent; border-radius:var(--button); background:var(--rest);
+  font-weight:500; transition:background-color var(--fast),color var(--fast);
+}
+body :is(button,.file-button):hover:not(:disabled){background:var(--hover);color:var(--ink)}
+body button:active:not(:disabled){background:var(--press);transition-duration:90ms}
+body button:disabled {opacity:1;color:#909090;background:#202020;cursor:not-allowed}
+body :is(button.primary, .primary-action) {background:#ebebeb;color:#0f0f0f;border:0;font-weight:600;font-size:14px}
+body button.primary:hover:not(:disabled){color:#0f0f0f;background:#fafafa}
+body button.primary:active:not(:disabled){background:#ccc}
+body .workstation button.primary:disabled,body button.primary:disabled{color:#424242;background:#777;border:0}
+body button.danger-button,body button.danger{color:var(--error);background:#3b2121;border-color:transparent}
+body button.danger-button:hover:not(:disabled),body button.danger:hover:not(:disabled){background:#562524;color:var(--ink)}
+body :is(button,select,textarea,input,a,[tabindex],summary):focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+body input:is([type=checkbox],[type=radio],[type=range]) {padding:0;min-height:0;accent-color:var(--blue)}
+body input:is([type=checkbox],[type=radio]){width:16px;height:16px;flex:none}
+body :is(input,textarea)::placeholder{color:#999}
+body :is(option,optgroup){background:var(--surface);color:var(--ink)}
+body :is(button.selected,button[aria-pressed=true],button[aria-selected=true]){background:var(--selected);color:var(--ink);border-color:transparent}
+body :is(td,th){border-color:var(--line);font-variant-numeric:tabular-nums}
+body th{background:var(--surface);color:var(--muted);font-weight:500}
+body :is(h1,h2,h3,b,strong){color:inherit}
+body :is(.subtle,small){color:var(--muted)}
+body h2{font-size:20px;font-weight:600}
+body h3{font-size:14px;font-weight:600}
+body summary{color:var(--ink)}
+@media(prefers-reduced-motion: reduce){
+  *,*::before,*::after {transition:none!important;animation:none!important;scroll-behavior:auto!important;transform-origin:center}
+}
+@media(prefers-reduced-transparency:reduce){
+  :root {--rest:#242424;--hover:#303030;--press:#414141;--line:#333;--stroke:#555}
+}
+@media(prefers-contrast:more){
+  :root {--line:#666;--stroke:#999;--muted:#ddd}
+}
+@media(forced-colors:active){
+  body :is(button,input,select,textarea,.file-button){border:1px solid ButtonText}
+  body :is([aria-current=page],[aria-pressed=true],.chosen){outline:2px solid Highlight;outline-offset:-2px}
+}

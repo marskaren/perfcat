@@ -397,15 +397,10 @@ export function ResultToolbarActions({
                                 <td>
                                   {m?.count ?? 0}
                                   {isToolJank(id) && (
-                                    <details>
-                                      <summary>
-                                        可判定 / 有效帧间隔：{m?.eligible_interval_count ?? 0} /{' '}
-                                        {m?.valid_interval_count ?? 0}
-                                      </summary>
-                                      <p>
-                                        可判定时长 {formatNumber(Number(m?.evaluated_time_ns ?? 0) / 1e9)} 秒
-                                      </p>
-                                    </details>
+                                    <div className="interval-counts">
+                                      可判定 / 有效帧间隔 {m?.eligible_interval_count ?? 0} / {m?.valid_interval_count ?? 0}
+                                      <small>可判定时长 {formatNumber(Number(m?.evaluated_time_ns ?? 0) / 1e9)} 秒</small>
+                                    </div>
                                   )}
                                 </td>
                               </tr>
@@ -495,7 +490,7 @@ export function ResultToolbarActions({
                                 })}
                                 <td>
                                   <details>
-                                    <summary>展开</summary>
+                                    <summary>查看此样本字段</summary>
                                     <pre>{JSON.stringify(row, null, 2)}</pre>
                                   </details>
                                 </td>

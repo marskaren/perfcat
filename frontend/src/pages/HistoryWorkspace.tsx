@@ -87,7 +87,6 @@ export function HistorySidebar({
   onReturnToLive: () => void;
   onCompareTwo: (a: RecordInfo, b: RecordInfo) => void;
 }) {
-  const [selectCompareMode, setSelectCompareMode] = useState(false);
   const [pickedIds, setPickedIds] = useState<string[]>([]);
 
   useEffect(() => {
@@ -103,7 +102,7 @@ export function HistorySidebar({
     });
   };
 
-  const commitCompareTwo = () => {
+  const selectedPair = () => {
     if (pickedIds.length !== 2) return;
     const first = records.find(r => r.id === pickedIds[0]);
     const second = records.find(r => r.id === pickedIds[1]);
@@ -118,9 +117,13 @@ export function HistorySidebar({
         b = first;
       }
     }
-    setSelectCompareMode(false);
+    return {a, b};
+  };
+  const pair = selectedPair();
+  const commitCompareTwo = () => {
+    if (!pair || historyLoading || historyError) return;
     setPickedIds([]);
-    onCompareTwo(a, b);
+    onCompareTwo(pair.a, pair.b);
   };
 
   const failedRecords = records.filter(r => r.persistence === 'failed');
@@ -138,21 +141,9 @@ export function HistorySidebar({
             onCompositionEnd={() => setComposing(false)}
             onChange={e => setHistoryFilter(e.target.value)}
           />
-          <button
-            type="button"
-            className={`compare-mode-btn ${selectCompareMode ? 'selected' : ''}`}
-            aria-pressed={selectCompareMode}
-            onClick={() => {
-              setSelectCompareMode(v => !v);
-              setPickedIds([]);
-            }}
-          >
-            {selectCompareMode ? '退出选择' : '选择对比'}
-          </button>
         </div>
       </div>
-      <details className="history-filters">
-        <summary>日期、标签与完整性</summary>
+      <div className="history-filters" role="group" aria-label="日期、标签与完整性">
         <label>
           创建日期起
           <input
@@ -191,8 +182,8 @@ export function HistorySidebar({
             <option value="partial_corruption">部分损坏</option>
           </select>
         </label>
-        <p className="subtle">旧记录未记录创建日期时保留未知，不推算日期。</p>
-      </details>
+        {hasActiveFilters && records.length > 0 && <button type="button" onClick={onClearFilters}>清空筛选条件</button>}
+      </div>
 
       {failedRecords.length > 0 && (
         <section className="recovery-group" aria-label="需要处理">
@@ -222,7 +213,6 @@ export function HistorySidebar({
         hasActiveFilters ? (
           <section className="panel empty-state">
             <h3>未找到符合筛选条件的记录</h3>
-            <p>调整搜索词或筛选条件后重试。</p>
             <button type="button" onClick={onClearFilters}>
               清空筛选条件
             </button>
@@ -244,6 +234,10 @@ export function HistorySidebar({
             }
           }}
         >
+          <div className="record-columns" aria-hidden="true">
+            <span>记录名称</span><span/><span>设备 / 应用</span><span>版本</span><span>时长</span>
+            <span>指标</span><span>测试时间</span><span>完整性</span>
+          </div>
           {normalRecords.map(r => {
             const isEnded = r.lifecycle === undefined || r.lifecycle === 'ended';
             const durMs = Math.max(
@@ -270,81 +264,32 @@ export function HistorySidebar({
                 </div>
               );
             }
-            if (selectCompareMode) {
-              const disabledCheck = !checked && pickedIds.length >= 2;
-              return (
-                <label
-                  key={r.id}
-                  className={`record-row record-row-pick ${checked ? 'chosen' : ''}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={disabledCheck}
-                    aria-label={`选择对比 ${r.name}`}
-                    onChange={() => togglePick(r.id)}
-                  />
-                  <div className="record-card-body">
-                    <b className="ellipsis-text" title={r.name}>
-                      {r.name}
-                    </b>
-                    <span className="ellipsis-text" title={r.target?.package}>
-                      {r.target?.model} · {r.target?.package} · v{r.target?.version_name || '未知'}
-                    </span>
-                    <div className="record-card-footer">
-                      <span className={`badge badge-integrity-${tone}`}>
-                        {integrityNames[r.integrity] || '待确认'}
-                      </span>
-                      <small>
-                        时长 {formatShortDuration(durMs)} · {r.selected_metrics?.length || 0} 项指标 ·{' '}
-                        {formatCreatedDate(r.created_at_utc)}
-                      </small>
-                    </div>
-                  </div>
-                </label>
-              );
-            }
             return (
-              <button
-                key={r.id}
-                title={r.name}
-                className={`record-row ${selectedRecordId === r.id ? 'chosen' : ''}`}
-                onClick={() => onSelectRecord(r.id)}
-              >
-                <div className="record-card-body">
-                  <b className="ellipsis-text" title={r.name}>
-                    {r.name}
-                  </b>
-                  <span className="ellipsis-text" title={r.target?.package}>
-                    {r.target?.model} · {r.target?.package} · v{r.target?.version_name || '未知'}
-                  </span>
-                  <div className="record-card-footer">
-                    <span className={`badge badge-integrity-${tone}`}>
-                      {integrityNames[r.integrity] || '待确认'}
-                    </span>
-                    <small>
-                      时长 {formatShortDuration(durMs)} · {r.selected_metrics?.length || 0} 项指标 ·{' '}
-                      {formatCreatedDate(r.created_at_utc)}
-                    </small>
-                  </div>
-                </div>
-              </button>
+              <div key={r.id} className={'record-line' + (selectedRecordId === r.id ? ' chosen' : '')}>
+                <input type="checkbox" checked={checked}
+                  disabled={!checked && pickedIds.length >= 2}
+                  aria-label={'选择对比 ' + r.name} onChange={() => togglePick(r.id)} />
+                <button type="button" className="record-row" title={r.name} aria-pressed={selectedRecordId === r.id}
+                  onClick={() => onSelectRecord(r.id)}>
+                  <b className="ellipsis-text">{r.name}</b>
+                  <span className="slot-tag">{pair?.a.id === r.id ? 'A' : pair?.b.id === r.id ? 'B' : ''}</span>
+                  <span className="ellipsis-text" title={r.target?.package}>{r.target?.model} · {r.target?.package}</span>
+                  <span className="ellipsis-text">v{r.target?.version_name || '未知'}</span>
+                  <span>{formatShortDuration(durMs)}</span>
+                  <span>{r.selected_metrics?.length || 0} 项</span>
+                  <span>{formatCreatedDate(r.created_at_utc)}</span>
+                  <span className={'badge badge-integrity-' + tone}>{integrityNames[r.integrity] || '待确认'}</span>
+                </button>
+              </div>
             );
           })}
         </div>
       )}
 
-      {selectCompareMode && (
+      {!!normalRecords.length && !historyError && (
         <div className="compare-pick-bar">
-          <span className="subtle">已选择 {pickedIds.length} / 2 条</span>
-          <button
-            type="button"
-            className="primary"
-            disabled={pickedIds.length !== 2}
-            onClick={commitCompareTwo}
-          >
-            加入对比分析
-          </button>
+          <button type="button" className={pair ? 'primary' : ''} disabled={!pair || historyLoading}
+            onClick={commitCompareTwo}>比较所选 {pickedIds.length}/2</button>
         </div>
       )}
 

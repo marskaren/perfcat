@@ -269,7 +269,7 @@ export function ImportRecordForm({
   return (
     <div className="import-record-form">
       <p className="subtle">
-        选择 .aprof 数据包。只在维护空闲时导入；创建本地副本，保留来源，不覆盖已有记录。
+        另存本地副本，保留来源，不覆盖已有记录。
       </p>
       <label>
         数据包文件
@@ -307,22 +307,6 @@ export function ImportRecordForm({
   );
 }
 
-export function ImportRecord({
-  core,
-  disabled,
-  register,
-}: {
-  core: CoreBridge;
-  disabled: boolean;
-  register: Register;
-}) {
-  return (
-    <details className="panel">
-      <summary>导入记录</summary>
-      <ImportRecordForm core={core} disabled={disabled} register={register} />
-    </details>
-  );
-}
 
 export type RecordActionSection = 'all' | 'metadata' | 'reanalyze' | 'archive' | 'move';
 
@@ -522,7 +506,8 @@ export function RecordActions({
         <section>
           <h4>重新分析</h4>
           <p className="subtle">
-            生成新的分析版本，保留原始采集数据。修改后请重新导出报告。选择场景时，只修订该次场景至下一场景的区间。
+            保留原始数据，生成新版本后需重新导出报告。
+            {analysisScene && '仅修订此场景至下一场景的区间。'}
           </p>
           <label>
             重算范围
@@ -581,8 +566,7 @@ export function RecordActions({
       {(section === 'all' || section === 'archive') && (
         <section>
           <h4>导出可导入数据包</h4>
-          <p className="subtle">归档本次所选指标及其必要原始数据，供其他电脑导入和重新分析。</p>
-          <p className="subtle">自动保存到程序目录下 reports 的独立文件夹。</p>
+          <p className="subtle">所选指标和必要原始数据将另存到 reports 子目录。</p>
           <div className="actions">
             <button
               disabled={busy}

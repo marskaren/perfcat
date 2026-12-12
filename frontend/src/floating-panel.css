@@ -1,8 +1,8 @@
-.floating-panel-trigger { border: 0; background: transparent; color: #276ca2; padding: 2px; font-size: 12px; }
+.floating-panel-trigger { border: 0; background: transparent; color: var(--blue); padding: 2px; font-size: 12px; }
 .floating-panel-trigger::before { content: '▸'; margin-right: 4px; }
 .floating-panel-trigger[aria-expanded=true]::before { content: '▾'; }
 .floating-panel-trigger.no-chevron::before { content: none; margin-right: 0; }
-.workstation .floating-panel-trigger { padding: 2px; background: transparent; color: #276ca2; }
+.workstation .floating-panel-trigger { padding: 2px; background: transparent; color: var(--blue); }
 .floating-panel.job-drawer { width: min(750px, calc(100vw - 24px)); }
 .floating-panel.export-overlay { width: min(600px, calc(100vw - 24px)); }
 .floating-panel.export-overlay .export-panel { border: 0; margin: 0; padding: 0; box-shadow: none; }
@@ -16,17 +16,17 @@
   max-width: calc(100vw - 24px);
   max-height: min(440px, calc(100dvh - 24px));
   overflow: hidden;
-  border: 1px solid #bccbdb;
+  border: 1px solid var(--stroke);
   border-radius: 6px;
-  background: #fff;
-  color: #26384e;
+  background: var(--base);
+  color: var(--ink);
   box-shadow: 0 8px 30px #26384e30;
   font-size: 13px;
   white-space: normal;
 }
 .floating-panel:popover-open { display: flex; flex-direction: column; }
 .floating-panel:not(:popover-open) { display: none; }
-.floating-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; padding: 8px 12px; border-bottom: 1px solid #dce3ec; background: #f9fbfd; }
+.floating-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; padding: 8px 12px; border-bottom: 1px solid var(--stroke); background: var(--surface); }
 .floating-panel button { font-size: 12px; padding: 5px 9px; border-radius: 4px; }
 .floating-panel-body { min-height: 0; overflow: auto; padding: 12px; overflow-wrap: anywhere; }
 .floating-panel label { font-size: 13px; white-space: normal; }

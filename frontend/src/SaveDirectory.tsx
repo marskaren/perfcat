@@ -79,10 +79,8 @@ export function SaveDirectory({
   return (
     <section className="panel">
       <h3>新测试保存位置</h3>
-      <p className="data-path ellipsis-text" title={current || '使用默认本地数据目录'}>
-        {current || '使用默认本地数据目录'}
-      </p>
-      <p className="subtle">已有记录可在结果页单独迁移。选择新目录后会自动校验写入权限与至少 2 GiB 可用空间。</p>
+      {current && path !== current && <p className="data-path" title={current}>当前目录 · {current}</p>}
+      <p className="subtle">已有记录保持原位，可在结果页迁移。新目录须可写且至少有 2 GiB 可用空间。</p>
       <div className="save-dir-row">
         <label className="save-dir-input">
           本地目录

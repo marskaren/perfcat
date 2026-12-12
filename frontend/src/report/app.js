@@ -1,3 +1,4 @@
+import {comparisonNotes,conditionNames} from '../comparison-notes';
 import {ReportClient,embedded} from './client.js';
 import {element as el,number,seconds,relative,color,metricTitle,selection,metricHint,defaultColumns,extraStatistics,statisticNames,labels as metricNames,sourceDescription} from './format.js';
 import {statNames} from '../comparison-statistics';
@@ -62,8 +63,9 @@ function renderSources(){
   for(let i=0;i<2;i++){const node=$(`source-${sideName(i).toLowerCase()}`);node.replaceChildren(...state.sources.map((s,index)=>option(title(s),String(index))));node.value=String(state.sides[i].slot);}
   $('active-side').hidden=state.mode!=='compare';$('active-side').value=String(state.active);
   const s=state.sides[state.active].selection;$('unlabeled').checked=!!s.include_unlabeled;$('selection-kind').textContent=s.mode==='all'?'全程 All（全部可用范围）':`${new Set(s.label_ids).size} 个 Label${s.include_unlabeled?' + 未标记':''}`;
-  const attachments=$('attachments');attachments.replaceChildren();const seen=new Set();for(const src of state.sources)for(const file of src.metadata.attachments||[]){const path=file.path;if(typeof path!=='string'||! /^(screenshots|logs)\//.test(path)||path.split('/').some(p=>!p||p==='.'||p==='..')||/[\\:\x00-\x1f]/.test(path)||seen.has(path))continue;seen.add(path);const row=el('p'),link=el('a',`${file.record_side||''} ${path}`,{href:path.split('/').map(encodeURIComponent).join('/'),target:'_blank',rel:'noopener'});row.append(link,el('span',' · 外部附件；仅复制 HTML 时此文件缺失'));attachments.append(row);}
-  if(!seen.size)attachments.append(el('p','本报告未携带外部截图或日志附件。'));
+  const attachments=$('attachments');attachments.replaceChildren();const seen=new Set();for(const src of state.sources)for(const file of src.metadata.attachments||[]){const path=file.path;if(typeof path!=='string'||! /^(screenshots|logs)\//.test(path)||path.split('/').some(p=>!p||p==='.'||p==='..')||/[\\:\x00-\x1f]/.test(path)||seen.has(path))continue;seen.add(path);const row=el('p'),link=el('a',`${file.record_side||''} ${path}`,{href:path.split('/').map(encodeURIComponent).join('/'),target:'_blank',rel:'noopener'});row.append(link);attachments.append(row);}
+  if(seen.size)attachments.prepend(el('p','分享时请连同附件目录一起复制。'));
+  else attachments.append(el('p','本报告未携带外部截图或日志附件。'));
 }
 function availableMetrics(){return [...new Set((state.completed?.results||[]).flatMap(r=>Object.keys(r.summary.metrics)))];}
 function renderMetrics(){
@@ -142,11 +144,19 @@ async function projectOnly(){
   }model.projections=projections;model.fullProjections=fullProjections;model.metrics=[...state.metrics];draw();loadRows();}catch(error){if(error.code!=='superseded')say(error.message,true);}finally{if(version===projectionVersion){state.projecting=false;setBusy();}}
 }
 function renderComparison(){
-  const host=$('comparison-body');host.replaceChildren();for(const row of state.completed.comparison?.metrics||[]){const tr=el('tr');for(const text of [metricTitle(row.metric_id,state.completed.results[0].summary),statNames[row.statistic]||statisticNames[row.statistic]||row.statistic,number(row.a),number(row.b),number(row.delta),row.relative_delta===null?'—':`${number(row.relative_delta)}%`,{comparable:'可比较',observation:'仅供观察',incompatible:'不可比较'}[row.level],[row.reason,row.threshold_result?.status==='passed'?'回退门限通过':row.threshold_result?.status==='failed'?'超过回退门限':''].filter(Boolean).join(' · ')])tr.append(el('td',text));host.append(tr);}
-  for(const row of state.completed.comparison?.single_sided_metrics||[]){const tr=el('tr');tr.append(el('td',`${row.metric_id} · 仅 ${row.side.toUpperCase()} 侧`,{colSpan:8,title:row.reason}));host.append(tr);}
+  const rows=state.completed.comparison?.metrics||[],notes=comparisonNotes(rows);
+  const shared=$('shared-conditions');
+  shared.hidden=!notes.shared;
+  shared.textContent=notes.shared?'共同限制 · '+notes.shared:'';
+  const host=$('comparison-body');host.replaceChildren();
+  for(const [i,row] of rows.entries()){
+    const tr=el('tr');
+    tr.title=row.reason||'';
+    for(const text of [metricTitle(row.metric_id,state.completed.results[0].summary),statNames[row.statistic]||statisticNames[row.statistic]||row.statistic,number(row.a),number(row.b),number(row.delta),row.relative_delta===null?'—':`${number(row.relative_delta)}%`,{comparable:'可比较',observation:'仅供观察',incompatible:'不可比较'}[row.level],[notes.individual[i],row.threshold_result?.status==='passed'?'回退门限通过':row.threshold_result?.status==='failed'?'超过回退门限':''].filter(Boolean).join(' · ')])tr.append(el('td',text));host.append(tr);}
+  for(const row of state.completed.comparison?.single_sided_metrics||[]){const tr=el('tr');tr.append(el('td',`${metricTitle(row.metric_id,state.completed.results[row.side==='a'?0:1]?.summary)} · 仅 ${row.side.toUpperCase()} 侧`,{colSpan:8,title:row.reason}));host.append(tr);}
   const threshold=comparisonOptions.thresholds?.fps;
   $('comparison-notice').textContent=[state.completed.comparison?.notice,threshold?'FPS 最大回退 '+number(threshold.max_regression)+(threshold.kind==='relative'?'%':''):''].filter(Boolean).join(' · ');
-  const conditions=$('comparison-conditions');conditions.replaceChildren();for(const side of ['a','b'])for(const row of state.completed.comparison?.condition_distribution?.[side]||[]){const p=el('p',`${side.toUpperCase()} · ${number(seconds(row.duration_ns))} 秒 · ${Object.entries(row.conditions).map(([key,value])=>`${key}: ${value===null?'未知':String(value)}`).join(' / ')}`);conditions.append(p);}
+  const conditions=$('comparison-conditions');conditions.replaceChildren();for(const side of ['a','b'])for(const row of state.completed.comparison?.condition_distribution?.[side]||[]){const p=el('p',`${side.toUpperCase()} · ${number(seconds(row.duration_ns))} 秒 · ${Object.entries(row.conditions).map(([key,value])=>`${conditionNames[key]??key} ${value===null?'未知':typeof value==='boolean'?value?'是':'否':String(value)}`).join(' / ')}`);conditions.append(p);}
   renderPairs();
 }
 function renderPairs(){

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Summary } from './protocol';
 import { rangeText, statisticLabels } from './workspace-model';
 import type { TimeRange } from './workspace-model';
@@ -51,6 +52,10 @@ export function RangeInspector({
   title?: string;
   emptyMessage?: string;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const hasMore = summary && Object.values(summary.metrics).some(m =>
+    !m.parent_metric_id && [...Object.keys(statisticLabels), ...Object.keys(countFields)].some(key => !primary.has(key) && Object.hasOwn(m,key))
+  );
   const emptyIdle = !summary && !pending && !live;
   const status = pending
     ? summary
@@ -69,6 +74,8 @@ export function RangeInspector({
     <aside id="range-inspector-panel" className="range-inspector" aria-label="区间统计">
       <header>
         <strong>{title}</strong>
+        {hasMore && <button className="text-button" aria-expanded={expanded}
+          onClick={() => setExpanded(v => !v)}>{expanded ? '关键统计' : '全部统计'}</button>}
         {onCollapse && (
           <button type="button" className="text-button" onClick={onCollapse}>
             收起
@@ -161,10 +168,9 @@ export function RangeInspector({
                     <p className="subtle">1% Low 小样本，仅供观察</p>
                   )}
                   {!unavailableCount && fields.some(([key]) => !primary.has(key)) && (
-                    <details className="stat-details">
-                      <summary>更多统计</summary>
+                    <div className="stat-details" hidden={!expanded}>
                       {rows(fields.filter(([key]) => !primary.has(key)))}
-                    </details>
+                    </div>
                   )}
                   {m.scope === 'whole_device_battery' && (
                     <p className="subtle">

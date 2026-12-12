@@ -7,6 +7,7 @@ import './floating-panel.css';
 export function FloatingPanel({
   label,
   trigger,
+  triggerTitle,
   children,
   className = '',
   triggerClassName = '',
@@ -18,6 +19,7 @@ export function FloatingPanel({
 }: {
   label: string;
   trigger?: ReactNode;
+  triggerTitle?: string;
   children: ReactNode;
   className?: string;
   triggerClassName?: string;
@@ -171,6 +173,7 @@ export function FloatingPanel({
           popoverTargetAction={useNativeTriggerAttrs ? 'toggle' : undefined}
           className={`floating-panel-trigger ${triggerClassName}`.trim()}
           aria-haspopup="dialog"
+          title={triggerTitle}
           aria-label={typeof trigger === 'string' ? trigger : undefined}
           aria-expanded={open}
           onClick={handleTriggerClick}

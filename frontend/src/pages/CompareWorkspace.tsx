@@ -1,3 +1,4 @@
+import { comparisonNotes } from '../ui/controls';
 import { statNames } from '../comparison-statistics';
 import { fetchPage } from '../hooks/useHistoryRecords';
 import type { ComparisonResult } from '../hooks/useCompareSlots';
@@ -242,9 +243,6 @@ function SlotCard({
       </header>
       {!slot ? (
         <div className="compare-slot-empty">
-          <p className="subtle">
-            {side === 'a' ? '选择一条已保存的历史记录作为对比基线。' : '选择一条待评估记录与基线对比。'}
-          </p>
           <SlotPicker
             core={core}
             connected={connected}
@@ -355,6 +353,7 @@ export function CompareWorkspace({
   core,
   connected,
   slots,
+  rangeWarning, dismissRangeWarning,
   autoOpenSlot,
   onAutoOpened,
   onPickSlot,
@@ -380,6 +379,8 @@ export function CompareWorkspace({
   core: CoreBridge;
   connected: boolean;
   slots: { a?: CompareSlotState; b?: CompareSlotState };
+  rangeWarning?: string | null;
+  dismissRangeWarning: () => void;
   autoOpenSlot: 'a' | 'b' | null;
   onAutoOpened: () => void;
   onPickSlot: (side: 'a' | 'b', record: RecordInfo) => void;
@@ -403,8 +404,15 @@ export function CompareWorkspace({
   viewTab: 'table' | 'chart';
   setViewTab: Dispatch<SetStateAction<'table' | 'chart'>>;
 }) {
+  const notes = comparisonNotes(comparison ?? []);
   return (
     <div className={`comparison-workspace ${viewTab === 'chart' && slots.a && slots.b ? 'with-chart' : ''}`}>
+      {rangeWarning && slots.b && (
+        <div className="range-warning" role="alert">
+          <span>{rangeWarning}</span>
+          <button onClick={dismissRangeWarning}>关闭提示</button>
+        </div>
+      )}
       <div className="compare-setup">
       <div className="compare-slots-row">
         <SlotCard
@@ -449,8 +457,7 @@ export function CompareWorkspace({
       </div>
 
       {(slots.a || slots.b) && (
-        <details className="compare-controls" open={!comparison}>
-          <summary>比较配置与门限（差值方向 B − A · A/B 各自保留所选时长）</summary>
+        <section className="compare-controls" aria-label="比较配置与门限">
           <div className="compare-parameters">
           <label>
             FPS 最大相对回退（%）
@@ -512,7 +519,7 @@ export function CompareWorkspace({
             </select>
           </label>
           </div>
-        </details>
+        </section>
       )}
       </div>
 
@@ -567,6 +574,7 @@ export function CompareWorkspace({
         <div className="table-wrap compare-result-table">
           <p>FPS 最大相对回退 {regression}%{result?.notice && ` · ${result.notice}`}</p>
           {result?.single_sided_metrics?.map(m=><p key={m.metric_id}>仅 {m.side.toUpperCase()} · {names[m.metric_id]??m.metric_id} · {m.reason}</p>)}
+          {notes.shared && <p className="shared-conditions"><strong>共同限制</strong> {notes.shared}</p>}
           <table>
             <thead>
               <tr>
@@ -579,7 +587,7 @@ export function CompareWorkspace({
               </tr>
             </thead>
             <tbody>
-              {comparison.map(c => (
+              {comparison.map((c,index) => (
                 <tr key={c.metric_id}>
                   <td>{names[c.metric_id] || c.name}</td>
                   <td>{statNames[c.statistic??compareStatistic]??c.statistic}</td>
@@ -603,7 +611,7 @@ export function CompareWorkspace({
                           ? '仅供观察'
                           : '不可比较'}
                     </b>
-                    <small>{c.reason}</small>
+                    {notes.individual[index] && <small>{notes.individual[index]}</small>}
                     {c.threshold_result&&<small>
                       {c.threshold_result.status === 'passed'
                         ? '回退门限通过'
