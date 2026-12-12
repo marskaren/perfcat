@@ -263,7 +263,7 @@ document.querySelectorAll('section svg').forEach(svg=>{
 #include "report_attachments_html.inc"
   out<<"<p>本报告只描述本记录；未执行准确性、扰动和设备适配验收时，不代表对应组合通过发布验收。</p></main></html>";out.close();
   std::ifstream fallback_stream(report,std::ios::binary);std::string fallback((std::istreambuf_iterator<char>(fallback_stream)),{});fallback_stream.close();
-  write_interactive_report(report,report_b,report_a,fallback,cancel);progress("validating",92,"generated","generated");
+  write_interactive_report(report,report_b,report_a,fallback,cancel,record.value("_comparison",json::object()).value("options",json::object()));progress("validating",92,"generated","generated");
   validate_zip(xlsxpath,cancel);if(fs::file_size(report)<200)throw Error("html_validation","HTML报告不完整");
   json files=attachment_outputs;for(auto&p:{report,xlsxpath})files.push_back({{"path",utf8_path(p.filename())},{"bytes",fs::file_size(p)},{"sha256",sha256_file(p)}});
   for(const auto&name:std::vector<std::string>{"analysis.pcr","label_statistics.json"}){const auto p=stage/name;files.push_back({{"path",name},{"bytes",fs::file_size(p)},{"sha256",sha256_file(p)}});}if(report_a)files.push_back({{"path","analysis-a.pcr"},{"bytes",fs::file_size(report_a->path)},{"sha256",sha256_file(report_a->path)}});

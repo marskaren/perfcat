@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { errorText } from '../bridge';
 import type { CoreBridge } from '../bridge';
-import type { AppInfo, Device, ProcessCandidate } from '../protocol';
+import type { AppInfo, Device, ProcessCandidate, Snapshot } from '../protocol';
 import { preference, savePreference } from '../workspace-model';
 import type { PageId } from '../constants';
 
@@ -42,8 +42,54 @@ export function useDeviceTarget({
     error: string | null;
   } | null>(null);
 
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running && core.getState().snapshot?.lifecycle !== 'ended')
+      setRetryPreparation(n => n + 1);
+    wasRunning.current = running;
+  }, [running, core]);
+
   const selectedPid =
     processChoice?.serial === serial && processChoice.pkg === packageName ? processChoice.pid : undefined;
+
+  const {snapshot} = core.getState();
+  const [confirmation, setConfirmation] = useState<string>();
+  function identity(s: Snapshot | null) {
+    const t = s?.target;
+    if (
+      !s ||
+      !t ||
+      t.package !== packageName ||
+      t.serial !== serial ||
+      (selectedPid && String(t.pid) !== selectedPid)
+    )
+      return;
+    return JSON.stringify([
+      s.core_instance_id,
+      s.target_generation,
+      t.serial,
+      t.package,
+      t.pid,
+      t.process_start_ticks,
+      t.boot_id,
+    ]);
+  }
+  function confirm() {
+    const id = identity(core.getState().snapshot);
+    setConfirmation(id);
+    return !!id;
+  }
+  const confirmed = !!confirmation && confirmation === identity(snapshot) && connected;
+  const expectedTarget =
+    confirmed && snapshot?.target
+      ? {
+          serial,
+          package: packageName,
+          pid: snapshot.target.pid,
+          process_start_ticks: snapshot.target.process_start_ticks,
+          boot_id: snapshot.target.boot_id,
+        }
+      : undefined;
 
   const selectionGeneration = useRef(0);
   const previousSerial = useRef('');
@@ -171,9 +217,10 @@ export function useDeviceTarget({
   }, [serial, deviceOnline, core, connected, retryPreparation, includeSystem, setScopeError, pageRef]);
 
   useEffect(() => {
+    setConfirmation(undefined);
+    setProcessCandidates([]);
     if (!serial || !packageName || !connected || !deviceOnline) return;
     const generation = ++selectionGeneration.current;
-    setProcessCandidates([]);
     let live = true;
     let pending = false;
     let complete = false;
@@ -190,7 +237,8 @@ export function useDeviceTarget({
           ...(selectedPid ? { pid: selectedPid } : {}),
         });
         if (live && selectionGeneration.current === generation && !preparationRef.current.running) {
-          complete = true;
+          complete = confirm();
+          if (!complete) return;
           dismissedPrepareError.current = null;
           setScopeError('prepare', null);
         }
@@ -217,6 +265,7 @@ export function useDeviceTarget({
       clearInterval(timer);
     };
   }, [
+    snapshot?.core_instance_id,
     processChoice,
     selectedPid,
     serial,
@@ -258,7 +307,7 @@ export function useDeviceTarget({
     appSearch,
     setAppSearch,
     recentTargets,
-    recordRecentTarget,
+    recordRecentTarget,confirmed,confirm,expectedTarget,
     includeSystem,
     setIncludeSystem,
     processChoice,

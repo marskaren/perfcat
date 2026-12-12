@@ -1,3 +1,6 @@
+import { statNames } from '../comparison-statistics';
+import { fetchPage } from '../hooks/useHistoryRecords';
+import type { ComparisonResult } from '../hooks/useCompareSlots';
 import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { errorText } from '../bridge';
@@ -58,7 +61,7 @@ function SlotPicker({
     setLoading(true);
     setErr('');
     try {
-      const r = await core.command<{ records: RecordInfo[]; total: number }>('list_history', {
+      const r = await fetchPage(core, {
         offset: append ? currentLen : 0,
         limit: 100,
         query: debouncedSearch,
@@ -80,6 +83,7 @@ function SlotPicker({
   useEffect(() => {
     if (!open || !connected) return;
     void loadList(false, 0);
+    return () => {++reqGen.current;};
   }, [open, connected, debouncedSearch]);
 
   const endedItems = items.filter(r => r.lifecycle === undefined || r.lifecycle === 'ended');
@@ -363,6 +367,7 @@ export function CompareWorkspace({
   regression,
   setRegression,
   comparison,
+  result,readyToCompare,
   setComparison,
   compareBusy,
   onRunCompare,
@@ -387,19 +392,15 @@ export function CompareWorkspace({
   regression: number;
   setRegression: Dispatch<SetStateAction<number>>;
   comparison: Comparison[] | null;
-  setComparison: Dispatch<SetStateAction<Comparison[] | null>>;
+  setComparison:(value:null)=>void;
+  result?:ComparisonResult;
+  readyToCompare:boolean;
   compareBusy: string | null;
   onRunCompare: () => void;
   onExportComparison: () => void;
   viewTab: 'table' | 'chart';
   setViewTab: Dispatch<SetStateAction<'table' | 'chart'>>;
 }) {
-  const readyToCompare =
-    !!slots.a?.recordId &&
-    !!slots.b?.recordId &&
-    !slots.a.rangeError &&
-    !slots.b.rangeError;
-
   return (
     <div className="comparison-workspace">
       <div className="compare-slots-row">
@@ -445,7 +446,7 @@ export function CompareWorkspace({
       </div>
 
       {(slots.a || slots.b) && (
-        <details className="compare-controls" open>
+        <details className="compare-controls" open={!comparison}>
           <summary>比较配置与门限（差值方向 B − A · A/B 各自保留所选时长）</summary>
           <label>
             FPS 最大相对回退（%）
@@ -515,18 +516,11 @@ export function CompareWorkspace({
             >
               比较这两条记录
             </button>
-            <button
-              type="button"
-              disabled={!readyToCompare}
-              onClick={onExportComparison}
-            >
-              导出比较报告
-            </button>
           </div>
         </details>
       )}
 
-      {slots.a && slots.b && (
+      {(slots.a || slots.b) && (
         <div className="compare-view-tabs" role="tablist" aria-label="对比视图切换">
           <button
             type="button"
@@ -546,15 +540,24 @@ export function CompareWorkspace({
           >
             叠加曲线
           </button>
+            <button
+              type="button"
+              disabled={!readyToCompare||!!compareBusy}
+              onClick={onExportComparison}
+            >
+              导出比较报告
+            </button>
         </div>
       )}
 
       {viewTab === 'table' && comparison && (
         <div className="table-wrap compare-result-table">
+          <p>FPS 最大相对回退 {regression}% · {result?.notice}</p>
+          {result?.single_sided_metrics?.map(m=><p key={m.metric_id}>仅 {m.side.toUpperCase()} · {names[m.metric_id]??m.metric_id} · {m.reason}</p>)}
           <table>
             <thead>
               <tr>
-                <th>共同指标</th>
+                <th>共同指标</th><th>统计量</th>
                 <th>A</th>
                 <th>B</th>
                 <th>B − A</th>
@@ -566,6 +569,7 @@ export function CompareWorkspace({
               {comparison.map(c => (
                 <tr key={c.metric_id}>
                   <td>{names[c.metric_id] || c.name}</td>
+                  <td>{statNames[c.statistic??compareStatistic]??c.statistic}</td>
                   <td>
                     {formatNumber(c.a)} {c.unit}
                   </td>
@@ -587,13 +591,13 @@ export function CompareWorkspace({
                           : '不可比较'}
                     </b>
                     <small>{c.reason}</small>
-                    <small>
-                      {c.threshold_result?.status === 'passed'
+                    {c.threshold_result&&<small>
+                      {c.threshold_result.status === 'passed'
                         ? '回退门限通过'
                         : c.threshold_result?.status === 'failed'
                           ? '超过回退门限'
                           : '回退门限无法判定'}
-                    </small>
+                    </small>}
                   </td>
                 </tr>
               ))}

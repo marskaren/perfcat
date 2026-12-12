@@ -61,12 +61,17 @@ void report_base64(std::ostream&out,const fs::path&path,const std::function<void
  static const char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";std::ifstream in(path,std::ios::binary);in.exceptions(std::ios::badbit);std::array<unsigned char,49152>bytes;
  while(in){cancel();in.read(reinterpret_cast<char*>(bytes.data()),bytes.size());const auto n=static_cast<size_t>(in.gcount());std::string encoded;encoded.reserve((n+2)/3*4);for(size_t i=0;i<n;i+=3){const unsigned a=bytes[i],b=i+1<n?bytes[i+1]:0,c=i+2<n?bytes[i+2]:0;encoded+=alphabet[a>>2];encoded+=alphabet[((a&3)<<4)|(b>>4)];encoded+=i+1<n?alphabet[((b&15)<<2)|(c>>6)]:'=';encoded+=i+2<n?alphabet[c&63]:'=';}out<<encoded;}
 }
-void write_interactive_report(const fs::path&path,const ReportPackage&b,const std::optional<ReportPackage>&a,const std::string&fallback,const std::function<void()>&cancel){
+void write_interactive_report(const fs::path&path,const ReportPackage&b,const std::optional<ReportPackage>&a,const std::string&fallback,const std::function<void()>&cancel,const json&comparison_options=json::object()){
  auto html=perfcat_report_template();const std::string marker="<!--REPORT_PACKAGES-->";const auto position=html.find(marker);if(position==std::string::npos)throw Error("report_assets","报告模板缺少数据入口");
  std::ofstream out(path,std::ios::binary|std::ios::trunc);out.exceptions(std::ios::failbit|std::ios::badbit);out<<html.substr(0,position);
  auto embed=[&](const char*id,const fs::path&file){out<<"<script type='application/octet-stream' id='"<<id<<"'>";report_base64(out,file,cancel);out<<"</script>";};
  const bool shared=a&&a->metadata.at("record_ref")==b.metadata.at("record_ref")&&a->metadata.at("available_ranges")==b.metadata.at("available_ranges");
  embed("report-package-a",a?a->path:b.path);if(a&&!shared)embed("report-package-b",b.path);
+ if(a){
+  std::string safe;
+  for(char c:comparison_options.dump())if(c=='<')safe+="\\u003c";else safe+=c;
+  out<<"<script type='application/json' id='report-comparison-options'>"<<safe<<"</script>";
+ }
  if(shared){auto views=json::array({a->metadata.at("initial_selection"),b.metadata.at("initial_selection")}).dump();std::string escaped;for(char c:views)if(c=='<')escaped+="\\u003c";else escaped+=c;out<<"<script type='application/json' id='report-shared-selections'>"<<escaped<<"</script>";}
  out<<"<noscript>"<<fallback<<"</noscript>"<<html.substr(position+marker.size());out.close();export_sync_file(path);
 }

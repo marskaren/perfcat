@@ -4,6 +4,21 @@ import type { CoreBridge } from '../bridge';
 import type { RecordInfo } from '../protocol';
 import type { PageId } from '../constants';
 
+type Page = { records: RecordInfo[]; total: number };
+const inFlight = new WeakMap<CoreBridge, Map<string, Promise<Page>>>();
+export function fetchPage(core: CoreBridge, payload: Record<string, unknown>) {
+  const key = JSON.stringify([core.getState().snapshot?.core_instance_id,payload]);
+  let requests = inFlight.get(core);
+  if (!requests) {
+    requests = new Map();
+    inFlight.set(core, requests);
+  }
+  const existing = requests.get(key);
+  if (existing) return existing;
+  const pending = core.command<Page>('list_history', payload).finally(() => requests.delete(key));
+  requests.set(key, pending);
+  return pending;
+}
 export function useHistoryRecords({
   core,
   page,
@@ -71,8 +86,7 @@ export function useHistoryRecords({
       setHistoryLoading(true);
       setScopeError('history', null);
       try {
-        const result = await core.command<{ records: RecordInfo[]; total: number }>(
-          'list_history',
+        const result = await fetchPage(core,
           buildPayload(append ? currentLength : 0, debouncedFilter, debouncedTag),
         );
         if (gen !== requestGen.current) return;
@@ -98,6 +112,7 @@ export function useHistoryRecords({
   useEffect(() => {
     if (page !== 'history' || !connected) return;
     void fetchHistory(false, 0);
+    return () => { ++requestGen.current; };
   }, [page, connected, fetchHistory, refreshTick]);
 
   const refreshHistory = useCallback(async () => {

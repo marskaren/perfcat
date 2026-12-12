@@ -1,3 +1,4 @@
+bool Coordinator::handle_conditions_commands(const json&c,const std::string&name,const json&p,uint64_t now){
 if(name=="mark_scene"||name=="set_conditions"){
  if(lifecycle_!="recording"||stop_barrier_||c.at("session_id")!=session_["id"])throw Error("session_mismatch","当前没有可标记或修改条件的测试");
  if(name=="mark_scene"){
@@ -17,10 +18,12 @@ if(name=="mark_scene"||name=="set_conditions"){
  sequence_=number(storage_.watermark(),"sequence");session_["sample_count"]=sequence_;accept_conditions(condition);
  session_["metadata_revision"]=updated["metadata_revision"];
  if(name=="mark_scene")for(auto key:{"label_count","label_last_host_ns","current_label"})session_[key]=updated[key];
- response(c,{{"marker_id",marker["id"]},{"condition_id",condition["condition_id"]},{"host_time_ns",marker["host_time_ns"]},{"conditions",condition},{"marker",marker}});emit();return;
+ response(c,{{"marker_id",marker["id"]},{"condition_id",condition["condition_id"]},{"host_time_ns",marker["host_time_ns"]},{"conditions",condition},{"marker",marker}});emit();return true;
 }
 if(name=="edit_scene"){
  if(lifecycle_!="recording"||stop_barrier_||c.at("session_id")!=session_.value("id",json(nullptr))||p.at("record_id")!=session_.value("id",json(nullptr)))throw Error("record_read_only","仅采集中可修改 Label，报告为只读");
  try{session_=storage_.edit_live_scene(session_,p.at("marker_id"),p.at("expected_metadata_revision"),p,now);}catch(const Error&e){if(e.code=="storage_error")storage_failed(e,now);throw;}
- sequence_=number(storage_.watermark(),"sequence");revision_++;response(c,{{"metadata_revision",session_["metadata_revision"]}});emit();return;
+ sequence_=number(storage_.watermark(),"sequence");revision_++;response(c,{{"metadata_revision",session_["metadata_revision"]}});emit();return true;
+}
+ return false;
 }

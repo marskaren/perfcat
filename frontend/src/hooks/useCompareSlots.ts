@@ -3,9 +3,19 @@ import { errorText } from '../bridge';
 import type { CoreBridge } from '../bridge';
 import { relativeMilliseconds } from '../protocol';
 import type { Comparison, RecordDetail, RecordInfo } from '../protocol';
-import type { TimeRange } from '../workspace-model';
+import { preference, type TimeRange } from '../workspace-model';
 import type { PageId } from '../constants';
 
+export interface ComparisonResult {
+ metrics: Comparison[];
+ single_sided_metrics?: {metric_id:string; side:string; reason:string}[];
+ notice?:string;
+}
+function revision(slot?: CompareSlotState) {
+ if(!slot?.detail) return;
+ const {id,sealed_data_revision,analysis_revision,metadata_revision}=slot.detail.record;
+ return {id,sealed_data_revision,analysis_revision,metadata_revision};
+}
 export type SlotRangeSource = 'whole' | 'label' | 'custom' | 'chart';
 
 export interface CompareSlotState {
@@ -57,7 +67,8 @@ export function useCompareSlots({
   const [slots, setSlots] = useState<{ a?: CompareSlotState; b?: CompareSlotState }>({});
   const [compareStatistic, setCompareStatistic] = useState('auto');
   const [comparisonExport, setComparisonExport] = useState(false);
-  const [comparison, setComparison] = useState<Comparison[] | null>(null);
+  const [regression, setRegression] = useState(() => preference('fps-regression', 5));
+  const [completed, setComparison] = useState<{key:string;result: ComparisonResult}|null>(null);
   const [autoOpenSlot, setAutoOpenSlot] = useState<'a' | 'b' | null>(null);
   const [slotNotice, setSlotNotice] = useState<string | null>(null);
   const slotGen = useRef({ a: 0, b: 0 });
@@ -273,8 +284,9 @@ export function useCompareSlots({
     });
   }, []);
 
-  const buildComparisonPayload = useCallback(
-    (regression: number) => ({
+  const payload = {
+      expected_a: revision(slots.a),
+      expected_b: revision(slots.b),
       record_a: slots.a?.recordId ?? '',
       record_b: slots.b?.recordId ?? '',
       ...(slots.a?.range ? { interval_a: slots.a.range } : {}),
@@ -297,9 +309,22 @@ export function useCompareSlots({
           },
         },
       },
-    }),
-    [slots.a?.recordId, slots.a?.range, slots.b?.recordId, slots.b?.range, compareStatistic],
-  );
+  };
+  const ready=!!slots.a?.detail && !!slots.b?.detail && !slots.a.loading && !slots.b.loading &&
+    !slots.a.rangeError && !slots.b.rangeError && Number.isFinite(regression) && regression>=0 && core.getState().connected;
+  const key=JSON.stringify([core.getState().snapshot?.core_instance_id,payload]);
+  const active=useRef('');
+  active.current=ready?key:'';
+  const result=completed?.key===active.current?completed.result:undefined;
+  const run=async()=>{
+    if(!ready)return false;
+    try{
+      const response=await core.command<ComparisonResult>('compare_records',payload);
+      if(active.current!==key)return false;
+      setComparison({key,result:response});
+      return true;
+    }catch(e){if(active.current===key)throw e;return false;}
+  };
 
   return {
     slots,
@@ -316,12 +341,12 @@ export function useCompareSlots({
     setCompareStatistic,
     comparisonExport,
     setComparisonExport,
-    comparison,
+    comparison:result?.metrics??null, result,
     setComparison,
     autoOpenSlot,
     setAutoOpenSlot,
     slotNotice,
     setSlotNotice,
-    buildComparisonPayload,
+    payload, key, run, ready, regression,setRegression,
   };
 }

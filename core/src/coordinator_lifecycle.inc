@@ -1,8 +1,15 @@
 bool Coordinator::persist_session(uint64_t now){try{storage_.update(session_);return true;}catch(const std::exception&e){storage_failed(e,now);return false;}}
-void Coordinator::storage_failed(const std::exception&e,uint64_t now){
+void Coordinator::note_storage_failure(const std::exception&e){
  persistence_="failed";integrity_="with_gaps";notice("save_failed",e.what());
  if(!session_.is_null()){session_["persistence"]="failed";session_["integrity"]=integrity_;session_["stop_reason"]="storage_failed";}
+}
+void Coordinator::storage_failed(const std::exception&e,uint64_t now){
+ note_storage_failure(e);
  if(!stop_barrier_)stop("storage_failed",now);
+}
+void Coordinator::persist_stopping(){
+ // Once the stop barrier owns shutdown, failures only mark the recovery record.
+ try{storage_.update(session_);}catch(const std::exception&e){note_storage_failure(e);}
 }
 void Coordinator::enqueue_cleanup_retry(CleanupRetry entry){
  auto it=std::find_if(cleanup_retries_.begin(),cleanup_retries_.end(),[&](const auto&t){return t.deployment==entry.deployment;});
@@ -133,7 +140,7 @@ void Coordinator::stop(const std::string&reason,uint64_t now){
     (it->kind=="helper_hello"||it->kind=="helper_sample"||it->kind=="frame_sample"||it->kind=="frame_classification")){accepted.push_back(std::move(*it));it=queue_.erase(it);}else ++it;
  }}
  draining_=true;for(auto&e:accepted)helper_event(e,e.received_ns);draining_=false;
- revision_++;persist_session(now);emit();if(stop_sources_.empty()&&resources_.empty()&&!frames_)finish();
+ revision_++;persist_stopping();emit();if(stop_sources_.empty()&&resources_.empty()&&!frames_)finish();
 }
 void Coordinator::finish(){
  if(session_.is_null()||lifecycle_=="ended"||!stop_sources_.empty()||(attachments_&&!attachments_->finished()))return;
@@ -143,7 +150,7 @@ void Coordinator::finish(){
  if(session_.contains("stop_drain")){session_["stop_drain"]["status"]="received";session_["stop_drain"]["received_through_host_ns"]=dec(host_now_ns());session_["stop_drain"]["final_sequence"]=dec(sequence_);}
  if(!first_committed_)session_["preparation_sample_count"]=sequence_;
  lifecycle_="saving";session_["lifecycle"]=lifecycle_;
- if(persistence_!="failed")persist_session(host_now_ns());
+ if(persistence_!="failed")persist_stopping();
  // Include all deployments belonging to this start_operation (including still-unpromoted
  // preparing sources like PSS) so initial sealing never prematurely marks cleanup="confirmed".
  if(start_operation_.is_object()&&session_.value("start_operation_id","")==start_operation_.value("start_operation_id","")){
@@ -179,7 +186,7 @@ void Coordinator::finish(){
  bool failed=persistence_=="failed";
  session_["lifecycle"]="ended";session_["settlement"]=settlement_;session_["persistence"]=failed?"failed":"committed";
  session_["integrity"]=integrity_=="unknown"?"with_gaps":integrity_;session_["cleanup"]=cleanup_;
- try{storage_.seal(session_);persistence_=failed?"failed":"committed";}catch(const std::exception&e){storage_failed(e,host_now_ns());settlement_="interrupted";session_["settlement"]=settlement_;}
+ try{storage_.seal(session_);persistence_=failed?"failed":"committed";}catch(const std::exception&e){note_storage_failure(e);settlement_="interrupted";session_["settlement"]=settlement_;}
  if(persistence_=="failed"){storage_.release_failed_writer(session_);recovery_pending_=true;}
  if(persistence_!="failed"&&(selected_.contains("tool_jank")||selected_.contains("tool_big_jank"))){
   cancel_final_summary();final_summary_record_=session_;

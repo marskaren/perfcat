@@ -189,6 +189,7 @@ void Coordinator::start(const json&c){
  for(auto&id:p["selected_metrics"]){auto metric_id=id.get<std::string>();if(std::none_of(capabilities_.begin(),capabilities_.end(),[&](const json&v){return v.at("id")==metric_id;}))throw Error("unknown_metric","未知采集指标: "+metric_id);requested.insert(metric_id);}
  if(requested.empty())throw Error("no_metrics","请选择至少一项采集指标");
  auto mode=p.value("startup_mode",std::string("available"));if(mode!="available"&&mode!="strict")throw Error("invalid_startup_mode","启动模式无效");
+ if(p.contains("expected_target"))capture_policy::require_target(p.at("expected_target"),target_);
  validate_capture_conditions(p);
  attachment_config(p);validate_statistics_thresholds(p.value("statistics_thresholds",json::object()));
  if(requested.contains("slow_frames")&&(mode=="strict"||requested.size()==1)&&(p.value("target_fps",json(nullptr)).is_null()||p.value("update_expectation","unknown")=="on_demand"))
@@ -294,8 +295,11 @@ void Coordinator::prepare_start_tick(uint64_t now){
  if(start_target_pending_||probe_command_||pending_.size()>=4)return;
  start_operation_["phase"]="target_check";start_operation_["status"]="preparing";
  auto previous=target_;auto task=start_task_;auto helper=helper_path_;
+ const auto expected=start_command_.at("payload").value("expected_target",json(nullptr));
  task->costs->event("target","identity","begin");
- async(start_command_,"start_target",[adb=adb_.scoped(task),previous,helper]{auto result=adb.recheck_target(previous);adb.check();result["helper_sha256"]=adb.component_hash(helper);adb.stage("identity","ready");return result;});start_target_pending_=true;
+ async(start_command_,"start_target",[adb=adb_.scoped(task),previous,helper,expected]{auto result=adb.recheck_target(previous);
+  if(!expected.is_null())capture_policy::require_target(expected,result);
+  adb.check();result["helper_sha256"]=adb.component_hash(helper);adb.stage("identity","ready");return result;});start_target_pending_=true;
 }
 void Coordinator::prepare_start_sources(){
  if(!operation_active())return;

@@ -1,3 +1,4 @@
+#include "capture_policy.hpp"
 #include "perfcat/capture_plan.hpp"
 #include "perfcat/component_contract.hpp"
 #include "perfcat/analysis_thresholds.hpp"
@@ -111,79 +112,22 @@ void Coordinator::async(const json&c,std::string kind,std::function<json()>work)
  pending_.push_back({c,std::move(kind),generation_,std::move(future),std::move(worker),suspend_epoch_});
 }
 void Coordinator::enqueue(std::string owner,std::string kind,uint64_t generation,json data){{std::lock_guard lock(queue_mutex_);if(queue_.size()>=256){overflow_=true;}else queue_.push_back({std::move(owner),std::move(kind),generation,std::move(data),host_now_ns()});}wake_->notify();}
+#include "coordinator_commands.inc"
 void Coordinator::command(const json&c){try{validate_command(c);if(c.at("core_instance_id")!=instance_)throw Error("core_instance_changed","采集核心已重启；旧测试只恢复已提交记录，不自动继续");auto cid=c.at("command_id").get<std::string>();if(replies_.contains(cid)){auto r=replies_.at(cid);if(c.value("name","")=="start"&&start_operation_.is_object()&&c.value("start_operation_id","")==start_operation_.value("start_operation_id",""))r["result"]=operation_snapshot(host_now_ns());r["snapshot"]=snapshot();output_(r);return;}auto name=c.at("name").get<std::string>();const auto&p=c.at("payload");auto now=host_now_ns();check_deadlines(now);if((operation_active()||start_target_pending_||!preparing_sources_.empty())&&(name=="select_target"||name=="select_window"||name=="probe"||name=="shutdown"||name=="set_save_directory"))throw Error("busy","启动准备或取消清理尚未完成");
  if(name=="select_target"||name=="select_window")cancel_final_summary();
  if(name=="heartbeat"||name=="ping"){response(c,{{"host_time_ns",dec(now)}});return;}
  if(name=="subscribe_snapshot"){response(c,{{"snapshot",snapshot()},{"event_sequence",dec(event_seq_)}});return;}
- #include "coordinator_wireless.inc"
- if(name=="list_devices"){async(c,name,[adb=adb_]{return adb.logical_devices();});return;}
- if(name=="list_apps"){auto serial=p.at("serial").get<std::string>();async(c,name,[adb=adb_,serial,include=p.value("include_system",false)]{return adb.apps(serial,include);});return;}
- if(name=="select_target"){require_revision(c);if(active(lifecycle_)||probe_command_||!wireless_jobs_.empty())throw Error("busy","测试、能力检查或无线操作期间不能更换目标");auto serial=p.at("serial").get<std::string>(),package=p.at("package").get<std::string>();auto previous_target=target_;auto pid=p.value("pid","");json expected_candidate=nullptr;
-  if(pending_process_choices_.is_object()&&pending_process_choices_["serial"]==serial&&pending_process_choices_["package"]==package){
-   for(const auto& candidate:pending_process_choices_["candidates"])if(candidate["pid"]==pid)expected_candidate=candidate;
-  }else pending_process_choices_=nullptr;
-  if(!target_.is_null())select_target_candidates_=capabilities_;
-  selected_serial_=serial;generation_++;revision_++;target_=nullptr;frame_capability_=nullptr;capabilities_=caps_unavailable("正在核实目标身份");async(c,name,[adb=adb_,serial,package,previous_target,pid,expected_candidate,helper=helper_path_]{auto result=preserve_frame_selection(previous_target,adb.target(serial,package,true,pid,expected_candidate));if(!helper.empty()){try{result["helper_sha256"]=adb.component_hash(helper);}catch(...){}}return result;});emit();return;}
- if(name=="select_window"){
-  require_revision(c);if(active(lifecycle_)||probe_command_||target_.is_null())throw Error("busy","请在测试结束且能力检查完成后选择窗口");
-  const auto layer_name=p.at("layer_name").get<std::string>();
-  if(!layer_name.empty()){
-   bool eligible=false;std::string layer_id;
-   if(frame_capability_.is_object())for(const auto&candidate:frame_capability_.value("candidates",json::array()))if(candidate.value("layer_name","")==layer_name&&candidate.value("eligible",false)){eligible=true;layer_id=candidate.value("layer_id","");}
-   if(!eligible)throw Error("window_not_verified","所选窗口未通过归属与可见性验证，请重新检查能力");
-   target_["frame_selection"]=bind_frame_selection(target_,layer_name,layer_id);
-  }else target_.erase("frame_selection");
-  generation_++;revision_++;probe_at_=0;
-  for(auto&cap:capabilities_)if(frame_metric(cap.at("id").get<std::string>())){
-   cap["available"]=false;cap["state"]="unknown";cap["reason"]="窗口选择已变化，请重新检查帧能力";cap.erase("identity");cap.erase("checked_host_ns");
-  }
-  select_target_candidates_.erase(std::remove_if(select_target_candidates_.begin(),select_target_candidates_.end(),[](const json&v){return frame_metric(v.value("id",""));}),select_target_candidates_.end());
-  frame_capability_=nullptr;response(c,{{"target",target_}});emit();return;
- }
- if(name=="probe"){require_revision(c);if(active(lifecycle_)||probe_command_||!wireless_jobs_.empty()||target_.is_null())throw Error("not_ready","请先选择可运行应用，等待当前操作结束");probe_command_=c;probe_at_=now;probe_timeout_sent_=false;probe_task_=new_task("diagnostic",now+15000000000ULL);probe_helper_done_=false;probe_frame_done_=false;frame_capability_=nullptr;async(c,"frame_probe",[adb=adb_.scoped(probe_task_),helper=helper_path_,target=target_,g=generation_]{return probe_frames(adb,helper,target,g);});auto sid="probe_"+unique_id();probe_=std::make_unique<HelperRun>(adb_.scoped(probe_task_),helper_path_,target_,sid,std::vector<std::string>{"app_cpu","system_cpu","app_rss","battery","cpu_frequency","system_network","app_pss","battery_power","battery_charge","battery_energy","thermal"},[this,sid,g=generation_](std::string k,json d){enqueue(sid,std::move(k),g,std::move(d));},true);return;}
- if(name=="start"){start(c);return;}
- if(name=="cancel_start"){auto operation=c.at("start_operation_id").get<std::string>();if(operation_active()&&operation==start_operation_.value("start_operation_id","")){fail_start("cancelled","用户取消开始",now);response(c,operation_snapshot(now));return;}auto prior=storage_.operation(instance_,operation);if(!prior){storage_.save_operation(instance_,operation,{{"cancelled",true},{"session_id",nullptr}});response(c,{{"cancelled",true},{"session_id",nullptr}});return;}if(!session_.is_null()&&session_.value("start_operation_id","")==operation&&active(lifecycle_))stop(first_committed_?"user_stop":"user_cancel_start",now);response(c,storage_.operation(instance_,operation).value_or(*prior));return;}
- if(name=="stop"){if(operation_active()){fail_start("cancelled","用户取消开始",now);response(c,operation_snapshot(now));return;}if(session_.is_null()||c.at("session_id")!=session_["id"])throw Error("session_mismatch","此结束命令不属于当前测试");stop("user_stop",now);response(c,{{"session_id",session_["id"]},{"lifecycle",lifecycle_}});return;}
- #include "coordinator_conditions_commands.inc"
- #include "coordinator_workspace.inc"
- #include "coordinator_attachments.inc"
- #include "coordinator_maintenance_commands.inc"
+ if(handle_wireless(c,name,p,now))return;
+ if(name=="list_devices"||name=="list_apps"||name=="select_target"||name=="select_window"||name=="probe")return handle_target(c,name,p,now);
+ if(name=="start"||name=="cancel_start"||name=="stop")return handle_session(c,name,p,now);
+ if(handle_conditions_commands(c,name,p,now))return;
+ if(handle_workspace(c,name,p,now))return;
+ if(handle_attachments(c,name,p,now))return;
+ if(handle_maintenance_commands(c,name,p,now))return;
  if(name=="set_save_directory"){if(maintenance_blocking())throw Error("maintenance_busy","维护期间请稍后修改保存目录");if(p.value("reset_default",false))storage_.reset_save_directory();else storage_.set_save_directory(from_utf8(p.at("path")));response(c,{{"save_directory",utf8_path(storage_.save_directory())},{"metric_health",health_.snapshot()}});emit();return;}
  if(name=="get_storage_status"){auto path=storage_.save_directory();async(c,name,[path]{auto space=fs::space(path);return json{{"available_bytes",dec(space.available)},{"capacity_bytes",dec(space.capacity)}};});return;}
- if(name=="list_history"){response(c,storage_.history(p.value("offset",0U),p.value("limit",50U),p.value("query",""),p.value("filters",json::object())));return;}
- if(name=="read_record"){if(record_maintenance_busy(p.at("record_id")))throw Error("maintenance_busy","记录维护进行中，请稍后读取");std::optional<std::pair<double,double>>range;if(p.contains("interval"))range={{p["interval"].at("from_ms").get<double>(),p["interval"].at("to_ms").get<double>()}};async(c,"read_record",[this,p,range]{return storage_.read(p.at("record_id").get<std::string>(),p.value("offset",0U),p.value("limit",1000U),range);});return;}
- if(name=="compare_records"){
-  if(record_maintenance_busy(p.at("record_a"))||record_maintenance_busy(p.at("record_b")))throw Error("maintenance_busy","所选记录正在维护，请稍后对比");
-  async(c,"compare_records",[this,p]{
-   auto range=[&](const char*key)->std::optional<std::pair<double,double>>{if(!p.contains(key)||p[key].is_null())return std::nullopt;return {{p[key].at("from_ms").get<double>(),p[key].at("to_ms").get<double>()}};};
-   auto a=storage_.read(p.at("record_a"),0,0,range("interval_a")),b=storage_.read(p.at("record_b"),0,0,range("interval_b"));
-   return compare_records(a,b,p.value("options",json::object()));
-  });return;
- }
- #ifdef PERFCAT_BUILD_EXPORT
- if(name=="export_comparison"){
-  if(maintenance_blocking())throw Error("maintenance_busy","记录维护进行中，请稍后导出");
-  auto a=storage_.record(p.at("record_a")),r=storage_.record(p.at("record_b"));
-  if(r.value("lifecycle","")!="ended"||a.value("lifecycle","")!="ended")throw Error("record_unsealed","请先结束并保存两条记录");
-  a["_report_interval"]=p.value("interval_a",json(nullptr));r["_report_interval"]=p.value("interval_b",json(nullptr));
-  if(p.contains("selection_a"))a["_report_selection"]=p["selection_a"];if(p.contains("selection_b"))r["_report_selection"]=p["selection_b"];
-  a["_report_selected_only"]=r["_report_selected_only"]=p.value("selected_only",false);
-  r["_comparison"]={{"a_record",a},{"options",p.value("options",json::object())}};r["_comparison_database"]=utf8_path(storage_.record_path(a)/"session.sqlite");r["source_record_ids"]=json::array({a["id"],r["id"]});
-  freeze_report_attachments(r,p);auto job=exports_->submit(r,storage_.record_path(r)/"session.sqlite",report_output_path(reports_directory_,p,"output_dir"),c.at("command_id"),p.value("output_dir","").empty()?"reports":"");response(c,{{"job_id",job.at("job_id")},{"job",exports_->get(job.at("job_id"))}});emit();return;
- }
- if(name=="export_report"){
-  if(maintenance_blocking())throw Error("maintenance_busy","记录维护进行中，请稍后导出");
-  auto id=p.at("record_id").get<std::string>();
-  auto r=storage_.record(id);if(r.value("lifecycle","")!="ended"||r.value("sealed_data_revision","0")=="0")throw Error("record_unsealed","请先结束并保存这条记录");r["_report_interval"]=p.value("interval",json(nullptr));
-  if(p.contains("selection"))r["_report_selection"]=p["selection"];r["_report_selected_only"]=p.value("selected_only",false);
-  freeze_report_attachments(r,p);auto job=exports_->submit(r,storage_.record_path(r)/"session.sqlite",report_output_path(reports_directory_,p,"output_dir"),c.at("command_id"),p.value("output_dir","").empty()?"reports":"");response(c,{{"job_id",job.at("job_id")},{"job",exports_->get(job.at("job_id"))}});emit();return;
- }
- if(name=="get_export"){response(c,exports_->get(p.at("job_id")));return;}
- if(name=="cancel_export"){response(c,exports_->cancel(p.at("job_id")));emit();return;}
- if(name=="retry_export"){response(c,exports_->retry(p.at("job_id")));emit();return;}
-#else
- if(name=="export_report"||name=="get_export"||name=="cancel_export"||name=="retry_export")throw Error("export_not_ready","此构建未包含报告worker");
-#endif
+ if(name=="list_history"||name=="read_record"||name=="compare_records")return handle_history(c,name,p,now);
+ if(name=="export_comparison"||name=="export_report"||name=="get_export"||name=="cancel_export"||name=="retry_export")return handle_report(c,name,p,now);
  if(name=="host_suspend"){suspended_=true;++suspend_epoch_;target_identity_verified_=false;select_target_candidates_=json::array();if(target_watch_task_)target_watch_task_->cancelled=true;if(start_task_)start_task_->cancelled=true;if(probe_task_)probe_task_->cancelled=true;if(operation_active())fail_start("failed","电脑休眠中断了本次启动，请恢复后重试",now);for(auto&[group,source]:resources_){if(source.task)source.task->cancelled=true;if(source.run)source.run->stop();}if(frame_task_)frame_task_->cancelled=true;if(frames_)frames_->stop();clear_clock_cache();if(lifecycle_=="recording"&&!waiting_since_)waiting_since_=now;notice("host_suspend","电脑即将休眠，采集缺口将保留");response(c,{});emit();return;}
  if(name=="host_resume"){suspended_=false;clear_clock_cache();wake_->notify();check_deadlines(now);notice("host_resume","电脑已恢复，正在核实采集状态");response(c,{});emit();return;}
  if(name=="shutdown"){

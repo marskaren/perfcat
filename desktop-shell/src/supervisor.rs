@@ -292,6 +292,9 @@ fn publish_status(projection: &RwLock<Projection>, sink: &EventSink, phase: &str
     sink("host://status", serde_json::to_value(status).unwrap());
 }
 fn active(snapshot: &Value) -> bool { matches!(snapshot["start_operation"]["status"].as_str(), Some("accepted" | "preparing" | "cancelling")) || matches!(snapshot["lifecycle"].as_str(), Some("starting" | "recording" | "stopping" | "saving")) }
+pub fn needs_close_confirmation(snapshot: &Value) -> bool {
+    active(snapshot) || pending_background_jobs(snapshot)
+}
 pub fn pending_background_jobs(snapshot: &Value) -> bool {
     ["export_jobs","archive_jobs","maintenance_jobs"].iter().any(|field| snapshot[*field].as_array().is_some_and(|jobs| jobs.iter().any(|job| {
         let status = job["status"].as_str().or_else(|| job["state"].as_str()).unwrap_or("");
@@ -540,8 +543,13 @@ mod tests {
         for status in ["accepted", "preparing", "cancelling"] {
             let snapshot = json!({"lifecycle":"ended", "session":null, "start_operation":{"status":status}});
             assert!(active(&snapshot));
+            assert!(needs_close_confirmation(&snapshot));
+            assert!(needs_close_confirmation(&json!({"lifecycle":"idle","start_operation":{"status":status}})));
             assert!(internal_command(&snapshot,"stop","host-stop".into())["session_id"].is_null());
         }
+        assert!(!needs_close_confirmation(&json!({"lifecycle":"idle"})));
+        assert!(needs_close_confirmation(&json!({"lifecycle":"saving"})));
+        assert!(needs_close_confirmation(&json!({"export_jobs":[{"status":"generating"}]})));
         assert!(!active(&json!({"lifecycle":"idle","session":null,"start_operation":{"status":"cancelled"}})));
     }
     #[test]

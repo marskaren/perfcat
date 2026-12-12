@@ -1,5 +1,6 @@
 import {ReportClient,embedded} from './client.js';
 import {element as el,number,seconds,relative,color,metricTitle,selection,metricHint,defaultColumns,extraStatistics,statisticNames,labels as metricNames,sourceDescription} from './format.js';
+import {statNames} from '../comparison-statistics';
 import {Charts} from './charts.js';
 import {renderReport} from './export.js';
 
@@ -8,6 +9,7 @@ const state={sources:[],sides:[{slot:0,selection:null},{slot:0,selection:null}],
 let charts=new Charts($('charts'),zoom,cursor),resizeTimer;
 let exporting=false,exportCancelled=false;
 let projectionVersion=0,zoomTimer;
+const comparisonOptions=JSON.parse($('report-comparison-options')?.textContent||'{}');
 const pairResults=new Map(),pairPending=new Set();
 const say=(text,error=false)=>{$('status').textContent=text;$('status').className=error?'status error':'status';};
 const source=side=>state.sources[state.sides[side].slot];
@@ -37,7 +39,7 @@ async function refresh(){
       const target=view.sides[side];const answer=await client.call('analyze',{slot:target.slot,selection:target.selection,options:currentOptions()});
       if(revision!==state.revision)return;results.push(answer.result);projections.push(answer.projection);
     }
-    const comparison=view.mode==='compare'?await client.call('compare',{a:results[0],b:results[1]}):null;
+    const comparison=view.mode==='compare'?await client.call('compare',{a:results[0],b:results[1],options:comparisonOptions}):null;
     if(revision!==state.revision)return;
     state.completed={...view,revision,results,projections,fullProjections:projections,comparison:comparison?.comparison};results.forEach((r,i)=>{if(view.sides[i].selection.mode==='all')state.rowResults.set(rowKey(state.sources[view.sides[i].slot]),r);});state.busy=false;setBusy();renderResults();renderTable();loadRows();
     say(results.every(r=>r.ranges.length===0)?'已清空选择；无统计范围':`已完成 · ${results.map((r,i)=>`${view.mode==='compare'?sideName(i)+' ':''}${number(seconds(r.duration_ns))} 秒`).join(' / ')} · 数据仅在本机处理`);
@@ -140,9 +142,10 @@ async function projectOnly(){
   }model.projections=projections;model.fullProjections=fullProjections;model.metrics=[...state.metrics];draw();loadRows();}catch(error){if(error.code!=='superseded')say(error.message,true);}finally{if(version===projectionVersion){state.projecting=false;setBusy();}}
 }
 function renderComparison(){
-  const host=$('comparison-body');host.replaceChildren();for(const row of state.completed.comparison?.metrics||[]){const tr=el('tr');for(const text of [metricTitle(row.metric_id,state.completed.results[0].summary),statisticNames[row.statistic]||row.statistic,number(row.a),number(row.b),number(row.delta),row.relative_delta===null?'—':`${number(row.relative_delta)}%`,{comparable:'可比较',observation:'仅供观察',incompatible:'不可比较'}[row.level],row.reason])tr.append(el('td',text));host.append(tr);}
+  const host=$('comparison-body');host.replaceChildren();for(const row of state.completed.comparison?.metrics||[]){const tr=el('tr');for(const text of [metricTitle(row.metric_id,state.completed.results[0].summary),statNames[row.statistic]||statisticNames[row.statistic]||row.statistic,number(row.a),number(row.b),number(row.delta),row.relative_delta===null?'—':`${number(row.relative_delta)}%`,{comparable:'可比较',observation:'仅供观察',incompatible:'不可比较'}[row.level],[row.reason,row.threshold_result?.status==='passed'?'回退门限通过':row.threshold_result?.status==='failed'?'超过回退门限':''].filter(Boolean).join(' · ')])tr.append(el('td',text));host.append(tr);}
   for(const row of state.completed.comparison?.single_sided_metrics||[]){const tr=el('tr');tr.append(el('td',`${row.metric_id} · 仅 ${row.side.toUpperCase()} 侧`,{colSpan:8,title:row.reason}));host.append(tr);}
-  $('comparison-notice').textContent=state.completed.comparison?.notice||'';
+  const threshold=comparisonOptions.thresholds?.fps;
+  $('comparison-notice').textContent=[state.completed.comparison?.notice,threshold?'FPS 最大回退 '+number(threshold.max_regression)+(threshold.kind==='relative'?'%':''):''].filter(Boolean).join(' · ');
   const conditions=$('comparison-conditions');conditions.replaceChildren();for(const side of ['a','b'])for(const row of state.completed.comparison?.condition_distribution?.[side]||[]){const p=el('p',`${side.toUpperCase()} · ${number(seconds(row.duration_ns))} 秒 · ${Object.entries(row.conditions).map(([key,value])=>`${key}: ${value===null?'未知':String(value)}`).join(' / ')}`);conditions.append(p);}
   renderPairs();
 }
@@ -155,13 +158,13 @@ function renderPairs(){
     if(result){
       row.append(el('small',`A ${number(seconds(result.a.duration_ns))} 秒 / B ${number(seconds(result.b.duration_ns))} 秒 · ${result.a.selection_hash.slice(0,8)} / ${result.b.selection_hash.slice(0,8)}`));
       const wrap=el('div',null,{className:'table-wrap'}),table=el('table'),head=el('tr'),body=el('tr');wrap.style.width='100%';wrap.style.maxHeight='180px';head.append(el('th','指标'));body.append(el('td','A / B / B−A'));
-      for(const metric of result.comparison.metrics){head.append(el('th',`${metricTitle(metric.metric_id,result.a.summary)} · ${statisticNames[metric.statistic]||metric.statistic}`));body.append(el('td',`${number(metric.a)} / ${number(metric.b)} / ${number(metric.delta)}`,{title:`${metric.level} · ${metric.reason}`}));}
+      for(const metric of result.comparison.metrics){head.append(el('th',`${metricTitle(metric.metric_id,result.a.summary)} · ${statNames[metric.statistic]||statisticNames[metric.statistic]||metric.statistic}`));body.append(el('td',`${number(metric.a)} / ${number(metric.b)} / ${number(metric.delta)}`,{title:`${metric.level} · ${metric.reason}`}));}
       table.append(head,body);wrap.append(table);row.append(wrap);row.dataset.ready='true';
     }else{
       row.append(el('small','正在计算该配对的独立合计…'));
       if(!pairPending.has(key)&&!state.busy){pairPending.add(key);(async()=>{
         try{const results=[];for(const side of pair.sides){const answer=await client.call('rows',{slot:side.slot,selections:[side.selection]});results.push(answer.rows[0]);}
-          const compared=await client.call('compare',{a:results[0],b:results[1]});while(pairResults.size>=1000)pairResults.delete(pairResults.keys().next().value);pairResults.set(key,{a:results[0],b:results[1],comparison:compared.comparison});renderPairs();
+          const compared=await client.call('compare',{a:results[0],b:results[1],options:comparisonOptions});while(pairResults.size>=1000)pairResults.delete(pairResults.keys().next().value);pairResults.set(key,{a:results[0],b:results[1],comparison:compared.comparison});renderPairs();
         }catch(error){if(error.code!=='superseded')say(error.message,true);}finally{pairPending.delete(key);}
       })();}
     }

@@ -1,4 +1,4 @@
-use crate::supervisor::{Bridge, HostStatus, LaunchConfig, pending_background_jobs};
+use crate::supervisor::{Bridge, HostStatus, LaunchConfig, needs_close_confirmation};
 use serde_json::{json, Value};
 use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}}};
 use tauri::{Emitter, Manager, State};
@@ -191,7 +191,7 @@ fn begin_close(app: &tauri::AppHandle) {
     let id = NEXT_CLOSE.fetch_add(1, Ordering::Relaxed);
     let bridge = app.state::<Bridge>().inner().clone();
     let snapshot = bridge.snapshot();
-    let has_work = matches!(snapshot["lifecycle"].as_str(), Some("starting"|"recording"|"stopping"|"saving")) || pending_background_jobs(&snapshot);
+    let has_work = needs_close_confirmation(&snapshot);
     audit(app,"native_close_request",json!({"has_work":has_work,"lifecycle":snapshot["lifecycle"],"host_status":bridge.status()}));
     if !has_work { let _ = bridge.request_exit(); return; }
     let pending = app.state::<CloseHandshake>().0.clone();
@@ -203,7 +203,7 @@ fn begin_close(app: &tauri::AppHandle) {
         if pending.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire).is_err() { return; }
         if native_app.state::<ExitPermit>().0.load(Ordering::Acquire) { return; }
         audit(&native_app,"native_close_fallback",json!({"request_id":id.to_string()}));
-        let confirmed = native_app.dialog().message("页面暂时没有响应。可以结束并保存当前测试，并等待导出、导入和记录维护完成后退出；也可以继续使用。保存失败时会保留可恢复记录。")
+        let confirmed = native_app.dialog().message("页面暂时没有响应。可以取消未完成的启动或结束并保存当前测试，并等待导出、导入和记录维护完成后退出；也可以继续使用。保存失败时会保留可恢复记录。")
             .title("PerfCat · 退出确认")
             .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom("结束并保存后退出".into(),"继续使用".into()))
             .blocking_show();

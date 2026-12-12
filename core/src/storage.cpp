@@ -275,11 +275,14 @@ json Storage::history(size_t offset,size_t limit,const std::string&query,const j
  if(query.size()>1000||!filters.is_object())throw Error("query_limit","搜索文字过长或筛选格式无效");
  std::string integrity=filters.value("integrity",""),from=filters.value("date_from",""),to=filters.value("date_to",""),tag=filters.value("tag",""),package=filters.value("package","");
  if(integrity.size()>80||tag.size()>200||package.size()>256||(!from.empty()&&(from.size()!=10||from.find_first_not_of("0123456789-")!=std::string::npos))||(!to.empty()&&(to.size()!=10||to.find_first_not_of("0123456789-")!=std::string::npos))||(!from.empty()&&!to.empty()&&from>to))throw Error("history_filter","记录筛选范围无效");
+ // Page and count share a stable WAL snapshot, independent of the control writer.
+ Db reader(root_/"history.sqlite");
+ exec(reader.p,"BEGIN");
  limit=std::min<size_t>(limit,100);json records=json::array();
  const std::string where=" WHERE instr(lower(COALESCE(json_extract(json,'$.name'),'')||' '||COALESCE(json_extract(json,'$.target.package'),'')||' '||COALESCE(json_extract(json,'$.target.model'),'')||' '||COALESCE(json_extract(json,'$.target.version_name'),'')||' '||COALESCE(json_extract(json,'$.target.version_code'),'')||' '||COALESCE(json_extract(json,'$.created_at_utc'),'')||' '||COALESCE(json_extract(json,'$.tags'),'')),lower(?3))>0 AND (?4='' OR json_extract(json,'$.integrity')=?4) AND (?5='' OR substr(COALESCE(json_extract(json,'$.created_at_utc'),''),1,10)>=?5) AND (?6='' OR (COALESCE(json_extract(json,'$.created_at_utc'),'')!='' AND substr(json_extract(json,'$.created_at_utc'),1,10)<=?6)) AND (?7='' OR instr(lower(COALESCE(json_extract(json,'$.tags'),'')),lower(?7))>0) AND (?8='' OR json_extract(json,'$.target.package')=?8)";
  auto bind=[&](Stmt&q){q.bind(1,static_cast<int64_t>(limit));q.bind(2,static_cast<int64_t>(offset));q.bind(3,query);q.bind(4,integrity);q.bind(5,from);q.bind(6,to);q.bind(7,tag);q.bind(8,package);};
- auto sql="SELECT json FROM records"+where+" ORDER BY rowid DESC LIMIT ?1 OFFSET ?2";Stmt q(catalog_,sql.c_str());bind(q);while(q.step()==SQLITE_ROW){auto entry=json::parse(q.str(0));project_attachment_manifest(entry);records.push_back(std::move(entry));}
- auto count="SELECT COUNT(*) FROM records"+where;Stmt n(catalog_,count.c_str());bind(n);n.step();return {{"records",records},{"total",sqlite3_column_int64(n.p,0)}};
+ auto sql="SELECT json FROM records"+where+" ORDER BY rowid DESC LIMIT ?1 OFFSET ?2";Stmt q(reader.p,sql.c_str());bind(q);while(q.step()==SQLITE_ROW){auto entry=json::parse(q.str(0));project_attachment_manifest(entry);records.push_back(std::move(entry));}
+ auto count="SELECT COUNT(*) FROM records"+where;Stmt n(reader.p,count.c_str());bind(n);n.step();return {{"records",records},{"total",sqlite3_column_int64(n.p,0)}};
 }
 json Storage::record(const std::string&id){if(!safe_id(id))throw Error("invalid_id","记录标识无效");Stmt q(catalog_,"SELECT json FROM records WHERE id=?1");q.bind(1,id);if(q.step()!=SQLITE_ROW)throw Error("record_missing","找不到这条记录");return json::parse(q.str(0));}
 #include "storage_labels.inc"

@@ -1,5 +1,6 @@
+bool Coordinator::handle_workspace(const json&c,const std::string&name,const json&p,uint64_t now){
 if(name=="cancel_query"){
- auto id=p.at("query_id").get<std::string>();auto found=queries_.find(id);if(found!=queries_.end())found->second->store(true);response(c,{{"cancelled",true}});return;
+ auto id=p.at("query_id").get<std::string>();auto found=queries_.find(id);if(found!=queries_.end())found->second->store(true);response(c,{{"cancelled",true}});return true;
 }
 if(name=="query_timeline"||name=="query_range_summary"||name=="query_label_summaries"){
  auto id=p.at("record_id").get<std::string>();if(record_maintenance_busy(id))throw Error("maintenance_busy","记录维护中，请稍后读取");
@@ -20,5 +21,7 @@ if(name=="query_timeline"||name=="query_range_summary"||name=="query_label_summa
   auto duration=(number(frozen,"end_host_ns")-number(frozen,"actual_start_host_ns"))/1e6;if(range){if(range->first>=duration)throw Error("invalid_range","选区起点已超出记录范围");range->second=std::min(range->second,duration);}
   auto result=storage_.read(frozen.at("id"),0,0,range,&frozen,checkpoint);checkpoint();
   return json{{"summary",result.at("summary")},{"actual_interval",result.at("interval")},{"query_id",qid},{"source_revisions",{{"sealed_data_revision",frozen.value("sealed_data_revision","0")},{"analysis_revision",frozen.value("analysis_revision","1")},{"metadata_revision",frozen.value("metadata_revision","1")},{"watermark",frozen.value("persisted_watermark",json::object())}}}};
- });return;
+ });return true;
+}
+ return false;
 }

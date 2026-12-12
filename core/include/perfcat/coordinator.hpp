@@ -39,6 +39,18 @@ public:
  void input_closed();
 private:
  struct Input;
+ void persist_stopping();
+ void note_storage_failure(const std::exception&);
+ void submit_report(const json&,json);
+ void handle_target(const json&,const std::string&,const json&,uint64_t);
+ void handle_session(const json&,const std::string&,const json&,uint64_t);
+ void handle_history(const json&,const std::string&,const json&,uint64_t);
+ void handle_report(const json&,const std::string&,const json&,uint64_t);
+ bool handle_wireless(const json&,const std::string&,const json&,uint64_t);
+ bool handle_conditions_commands(const json&,const std::string&,const json&,uint64_t);
+ bool handle_workspace(const json&,const std::string&,const json&,uint64_t);
+ bool handle_attachments(const json&,const std::string&,const json&,uint64_t);
+ bool handle_maintenance_commands(const json&,const std::string&,const json&,uint64_t);
  Storage storage_;Adb adb_;fs::path helper_path_;Output output_;fs::path reports_directory_;
  std::string instance_=unique_id();uint64_t revision_=0,generation_=0,event_seq_=0;
  std::string selected_serial_;

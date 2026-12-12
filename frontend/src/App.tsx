@@ -1,11 +1,14 @@
+import { useComparisonSummary } from './hooks/useComparisonSummary';
+import { useStartOperation } from './hooks/useStartOperation';
+import { useBackgroundJobs } from './hooks/useBackgroundJobs';
+import { useCaptureDraft } from './hooks/useCaptureDraft';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
 import { bridge, errorText } from './bridge';
 import type { CoreBridge } from './bridge';
-import { UIStartTiming } from './start-timing';
-import type { StartTiming } from './start-timing';
 import { active } from './protocol';
-import type { Comparison, ExportJob, RecordDetail, Summary } from './protocol';
+import type { ExportJob, Summary } from './protocol';
+import { useRecordViews } from './hooks/useRecordViews';
 import { MetricWorkspace } from './MetricWorkspace';
 import { StartupLoading } from './StartupLoading';
 import { CaptureProgress } from './CaptureProgress';
@@ -18,20 +21,15 @@ import { LabelEditor } from './LabelTrack';
 import type { SceneLabel } from './labels';
 import { displayedMetrics, preference, savePreference, rangeText } from './workspace-model';
 import type { TimeRange } from './workspace-model';
-import type { ThresholdRule } from './ThresholdSettings';
-import { attachmentsOff } from './AttachmentSettings';
-import type { AttachmentOptions } from './AttachmentSettings';
 import { ImportRecordForm } from './HistoryActions';
 import type { AuxJob } from './HistoryActions';
 import { SceneConditions } from './SceneActions';
-import type { Conditions } from './SceneActions';
 import { ReportSelection } from './ReportSelection';
-import type { ExportSelection } from './ReportSelection';
+import { useReportOptions } from './hooks/useReportOptions';
 import { projectMetrics, summaryIds, componentLabels } from './metric-components';
 import {
   capabilityTiming,
   formatDuration,
-  framePreset,
   isToolJank,
   lifecycleNames,
   names,
@@ -53,15 +51,6 @@ import { CompareWorkspace } from './pages/CompareWorkspace';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 
 export { capabilityTiming };
-
-interface LoadedRecordView {
-  detail: RecordDetail;
-  recordPage: number;
-  pageOffsets: number[];
-  appliedRange?: TimeRange;
-  rangeSummary: Summary | null;
-  summaryFor?: TimeRange;
-}
 
 export function App({ core = bridge }: { core?: CoreBridge }) {
   const state = useSyncExternalStore(core.subscribe, core.getState);
@@ -97,7 +86,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     },
     [setScopeError],
   );
-  const [exportPollError, setExportPollError] = useState<string | null>(null);
+  const { jobs, setJobs, auxJobs, setAuxJobs, registerJob, maintenanceCallbackRef, exportPollError } = useBackgroundJobs(core);
   const [busyByScope, setBusyByScope] = useState<Record<PageId | 'global', string | null>>({
     prepare: null,
     history: null,
@@ -141,111 +130,12 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     };
   }, [core, state.connected, running, page, s?.save_directory]);
 
-  const [selected, setSelectedState] = useState<string[]>(() => {
-    const saved = preference<string[] | null>('selected-metrics', null);
-    if (!Array.isArray(saved)) return framePreset;
-    const valid = saved.filter(id => typeof id === 'string' && Object.hasOwn(names, id));
-    return valid.length > 0 ? valid : framePreset;
-  });
-  const setSelected: typeof setSelectedState = useCallback(next => {
-    setSelectedState(old => {
-      const value = typeof next === 'function' ? next(old) : next;
-      savePreference('selected-metrics', value);
-      return value;
-    });
-  }, []);
-  const [strictStart, setStrictStartState] = useState<boolean>(() =>
-    preference<boolean>('strict-start', false),
-  );
-  const setStrictStart: typeof setStrictStartState = useCallback(next => {
-    setStrictStartState(old => {
-      const value = typeof next === 'function' ? next(old) : next;
-      savePreference('strict-start', value);
-      return value;
-    });
-  }, []);
-  const [attachmentOptions, setAttachmentOptionsState] = useState<AttachmentOptions>(() => {
-    const saved = preference<AttachmentOptions | null>('attachment-options', null);
-    if (
-      saved &&
-      ['off', 'manual', 'periodic'].includes(saved.screenshots) &&
-      ['off', 'target', 'device'].includes(saved.logs)
-    ) {
-      return {
-        screenshots: saved.screenshots,
-        logs: saved.logs,
-        screenshot_period_seconds: [2, 5, 10].includes(saved.screenshot_period_seconds)
-          ? saved.screenshot_period_seconds
-          : 5,
-      };
-    }
-    return attachmentsOff;
-  });
-  const setAttachmentOptions: typeof setAttachmentOptionsState = useCallback(next => {
-    setAttachmentOptionsState(old => {
-      const value = typeof next === 'function' ? next(old) : next;
-      savePreference('attachment-options', value);
-      return value;
-    });
-  }, []);
-
-  const [includeShots, setIncludeShots] = useState(true);
-  const [includeLogs, setIncludeLogs] = useState('full');
-  const [exportSelection, setExportSelection] = useState<ExportSelection>({
-    enabled: false,
-    selectedOnly: false,
-  });
-  const [testName, setTestName] = useState('');
-  const [targetFps, setTargetFps] = useState('');
-  const [expectation, setExpectation] = useState('unknown');
-  const [changeConditions, setChangeConditions] = useState(false);
-  const [nextConditions, setNextConditions] = useState<Conditions>({
-    target_fps: null,
-    update_expectation: 'unknown',
-  });
-  const [samplePeriod, setSamplePeriodState] = useState<number>(() => {
-    const saved = preference<number>('sample-period-ms', 1000);
-    return [500, 1000, 2000].includes(saved) ? saved : 1000;
-  });
-  const setSamplePeriod: typeof setSamplePeriodState = useCallback(next => {
-    setSamplePeriodState(old => {
-      const value = typeof next === 'function' ? next(old) : next;
-      savePreference('sample-period-ms', value);
-      return value;
-    });
-  }, []);
-
-  const [pendingStart, setPendingStart] = useState<string | null>(null);
-  const pendingStartRef = useRef<string | null>(null);
-
-  const startTiming = useRef<UIStartTiming | null>(null);
-  if (!startTiming.current) startTiming.current = new UIStartTiming();
-  const logStartTiming = useCallback(
-    (timing: StartTiming) => {
-      void core.recordStartTiming(timing).catch(() => {});
-    },
-    [core],
-  );
-  useEffect(() => {
-    for (const timing of startTiming.current!.observeAll(s)) logStartTiming(timing);
-  }, [s, logStartTiming]);
-
-  // Separate selection states: historySelection vs endedResult vs compareSlots
-  const recordGeneration = useRef({ history: 0, ended: 0 });
-  const [historyView, setHistoryView] = useState<LoadedRecordView | null>(null);
-  const [endedView, setEndedView] = useState<LoadedRecordView | null>(null);
-  const [liveRange, setLiveRange] = useState<TimeRange | undefined>();
-  const [liveRangeSummary, setLiveRangeSummary] = useState<Summary | null>(null);
-  const [liveSummaryFor, setLiveSummaryFor] = useState<TimeRange | undefined>();
-  const [liveSummaryRecord, setLiveSummaryRecord] = useState('');
+  const { selected, setSelected, strictStart, setStrictStart, attachmentOptions, setAttachmentOptions, testName, setTestName, targetFps, setTargetFps, expectation, setExpectation, changeConditions, setChangeConditions, nextConditions, setNextConditions, samplePeriod, setSamplePeriod, fpsLow, setFpsLow, shortcutsEnabled, setShortcutsEnabled, thresholdRules, setThresholdRules, templateName, setTemplateName, templates, setTemplates } = useCaptureDraft();
+  const { includeShots, setIncludeShots, includeLogs, setIncludeLogs, exportSelection, setExportSelection, showExport, setShowExport, savedMessage, setSavedMessage, exportTriggerRef } = useReportOptions();
+  const { pendingStart, setPendingStart, pendingStartRef, startTiming, logStartTiming } = useStartOperation(core);
+  const { recordGeneration, historyView, setHistoryView, endedView, setEndedView, liveRange, setLiveRange, liveRangeSummary, setLiveRangeSummary, liveSummaryFor, setLiveSummaryFor, liveSummaryRecord, setLiveSummaryRecord, summaryPending, setSummaryPending, summaryQuery, summaryGeneration, cancelQuery, restoreSelection, openRecordInto } = useRecordViews(core);
   const [compareViewTab, setCompareViewTab] = useState<'table' | 'chart'>('chart');
-  const [compareBSummary, setCompareBSummary] = useState<Summary | null>(null);
-  const [compareBSummaryFor, setCompareBSummaryFor] = useState<TimeRange | undefined>();
 
-  const [jobs, setJobs] = useState<ExportJob[]>([]);
-  const [auxJobs, setAuxJobs] = useState<AuxJob[]>([]);
-  const [showExport, setShowExport] = useState(false);
-  const [savedMessage, setSavedMessage] = useState('');
   const [exitMode, setExitMode] = useState('wait');
   const [importOpen, setImportOpen] = useState(false);
 
@@ -293,115 +183,6 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   });
 
   useEffect(() => {
-    if (s?.export_jobs)
-      setJobs(old => {
-        const next = s.export_jobs.map(j => ({ ...old.find(v => v.id === j.id), ...j }));
-        return JSON.stringify(old) === JSON.stringify(next) ? old : next;
-      });
-  }, [s?.export_jobs]);
-
-  useEffect(() => {
-    const recovered: AuxJob[] = [
-      ...(s?.archive_jobs ?? []).map(j => ({ ...j, type: 'archive' as const })),
-      ...(s?.maintenance_jobs ?? []).map(j => ({ ...j, type: 'maintenance' as const })),
-    ];
-    if (recovered.length)
-      setAuxJobs(old => {
-        const ids = new Set(recovered.map(j => j.id));
-        const next = [
-          ...old.filter(j => !ids.has(j.id)),
-          ...recovered.map(j => ({ ...old.find(v => v.id === j.id), ...j })),
-        ];
-        return JSON.stringify(old) === JSON.stringify(next) ? old : next;
-      });
-  }, [s?.archive_jobs, s?.maintenance_jobs]);
-
-  useEffect(() => {
-    if (
-      !state.connected ||
-      !jobs.some(
-        j =>
-          !['succeeded', 'failed', 'cancelled'].includes(j.status) ||
-          (j.status === 'succeeded' && !j.html_path),
-      )
-    )
-      return;
-    let alive = true;
-    let pending = false;
-    const timer = setInterval(async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const updates = await Promise.all(
-          jobs.map(j =>
-            ['succeeded', 'failed', 'cancelled'].includes(j.status) &&
-            !(j.status === 'succeeded' && !j.html_path)
-              ? Promise.resolve(j)
-              : core.command<ExportJob>('get_export', { job_id: j.id }),
-          ),
-        );
-        if (alive) {
-          setJobs(updates);
-          setExportPollError(null);
-        }
-      } catch (e) {
-        if (alive) setExportPollError(errorText(e));
-      } finally {
-        pending = false;
-      }
-    }, 1000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [jobs, core, state.connected]);
-
-  const notifiedMaintenance = useRef<Set<string>>(new Set());
-  const maintenanceCallbackRef = useRef<((job: AuxJob) => void) | null>(null);
-
-  useEffect(() => {
-    const isTerm = (st: string) => ['succeeded', 'failed', 'cancelled'].includes(st);
-    for (const j of auxJobs) {
-      if (j.type === 'maintenance' && j.status === 'succeeded' && !notifiedMaintenance.current.has(j.id)) {
-        notifiedMaintenance.current.add(j.id);
-        maintenanceCallbackRef.current?.(j);
-      }
-    }
-    if (!state.connected || !auxJobs.some(j => !isTerm(j.status) || !j.details_loaded)) return;
-    let alive = true;
-    let pending = false;
-    const timer = setInterval(async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const next = await Promise.all(
-          auxJobs.map(async j =>
-            isTerm(j.status) && j.details_loaded
-              ? j
-              : {
-                  ...(await core.command<Omit<AuxJob, 'type'>>(
-                    j.type === 'archive' ? 'get_archive' : 'get_maintenance',
-                    { job_id: j.id },
-                  )),
-                  type: j.type,
-                  details_loaded: isTerm(j.status),
-                },
-          ),
-        );
-        if (alive) setAuxJobs(next);
-      } catch (e) {
-        if (alive) setExportPollError(errorText(e));
-      } finally {
-        pending = false;
-      }
-    }, 1000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [auxJobs, core, state.connected]);
-
-  useEffect(() => {
     const op = s?.start_operation;
     if (op && ['failed', 'timed_out'].includes(op.status))
       setScopeError('prepare', op.reason ?? '启动失败');
@@ -417,7 +198,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
         ? '所选设备当前离线或未授权'
         : prepareBusy || deviceTarget.recheckingTarget || deviceTarget.processCandidates.length
           ? '请等待目标核实或选择应用实例'
-          : !selected.length
+          : !deviceTarget.confirmed ? '请等待当前目标核实成功' : !selected.length
             ? '至少选择一项采集指标'
             : unavailable.length === selected.length
               ? '当前所选指标均已确认不支持，请调整指标或重新检查'
@@ -431,7 +212,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     ? s?.allowed_actions.start?.reason || '准备条件尚未满足'
                     : '';
   const startButtonLabel =
-    !strictStart && unavailable.length && unavailable.length < selected.length
+    deviceTarget.confirmed && !strictStart && unavailable.length && unavailable.length < selected.length
       ? '开始测试（采集可用项）'
       : '开始测试';
   const readySummaryText = useMemo(() => {
@@ -460,73 +241,9 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   );
   const [showJobs, setShowJobs] = useState(false);
   const [newTest, setNewTest] = useState(false);
-  const [summaryPending, setSummaryPending] = useState(false);
-  const [fpsLow, setFpsLow] = useState(() => preference('fps-low', 55));
-  const [shortcutsEnabled, setShortcutsEnabledState] = useState(() =>
-    preference('capture-shortcuts-enabled', true),
-  );
-  const setShortcutsEnabled = useCallback((enabled: boolean) => {
-    setShortcutsEnabledState(enabled);
-    savePreference('capture-shortcuts-enabled', enabled);
-  }, []);
   const [visibleChartMetrics, setVisibleChartMetrics] = useState<string[]>([]);
-  const exportTriggerRef = useRef<HTMLElement | null>(null);
-  const [regression, setRegression] = useState(() => preference('fps-regression', 5));
-  const [thresholdRules, setThresholdRules] = useState<ThresholdRule[]>(() =>
-    preference('absolute-thresholds', []),
-  );
-  const [templateName, setTemplateName] = useState('');
-  const [templates, setTemplates] = useState<Record<string, string[]>>(() =>
-    preference('capture-templates', {}),
-  );
-  const summaryQuery = useRef<{ id: string; manual: boolean } | null>(null);
-  const summaryGeneration = useRef(0);
+  const { regression, setRegression }=compareState;
   const endedLoaded = useRef('');
-
-  const openRecordInto = useCallback(
-    async (
-      target: 'history' | 'ended',
-      id: string,
-      offset = 0,
-      range?: { from_ms: number; to_ms: number },
-    ) => {
-      const request = ++recordGeneration.current[target];
-      ++summaryGeneration.current;
-      setSummaryPending(false);
-      if (summaryQuery.current) {
-        void core.command('cancel_query', { query_id: summaryQuery.current.id }).catch(() => {});
-        summaryQuery.current = null;
-      }
-      const result = await core.command<RecordDetail>('read_record', {
-        record_id: id,
-        offset,
-        limit: 200,
-        ...(range ? { interval: range } : {}),
-      });
-      if (request !== recordGeneration.current[target]) return;
-      const update = (old: LoadedRecordView | null): LoadedRecordView => {
-        const prevOffsets = old && old.detail.record.id === id ? old.pageOffsets : [0];
-        const nextOffsets =
-          offset === 0
-            ? [0]
-            : prevOffsets.includes(offset)
-              ? prevOffsets.slice(0, prevOffsets.indexOf(offset) + 1)
-              : [...prevOffsets, offset];
-        return {
-          detail: result,
-          recordPage: offset,
-          pageOffsets: nextOffsets,
-          appliedRange: range,
-          rangeSummary: result.summary,
-          summaryFor: range,
-        };
-      };
-      if (target === 'history') setHistoryView(update);
-      else setEndedView(update);
-      setShowExport(false);
-    },
-    [core],
-  );
 
   // U09: Auto-select 1st ended record when entering history with no selection
   const autoSelectingId = useRef<string | null>(null);
@@ -561,56 +278,16 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     openRecordInto,
   ]);
 
-  // Query range summary for Compare B slot when its range changes
-  useEffect(() => {
-    const bSlot = compareState.slots.b;
-    if (!bSlot?.detail) {
-      setCompareBSummary(null);
-      setCompareBSummaryFor(undefined);
-      return;
-    }
-    if (!bSlot.range) {
-      setCompareBSummary(bSlot.detail.summary);
-      setCompareBSummaryFor(undefined);
-      return;
-    }
-    let alive = true;
-    const queryId = crypto.randomUUID();
-    void core
-      .command<{ summary: Summary }>('query_range_summary', {
-        record_id: bSlot.recordId,
-        interval: bSlot.range,
-        query_id: queryId,
-      })
-      .then(r => {
-        if (alive) {
-          setCompareBSummary(r.summary);
-          setCompareBSummaryFor(bSlot.range);
-        }
-      })
-      .catch(e => {
-        if (alive) setScopeError('compare', errorText(e));
-      });
-    return () => {
-      alive = false;
-      void core.command('cancel_query', { query_id: queryId }).catch(() => {});
-    };
-  }, [
-    core,
-    compareState.slots.b?.recordId,
-    compareState.slots.b?.detail,
-    compareState.slots.b?.range?.from_ms,
-    compareState.slots.b?.range?.to_ms,
-    setScopeError,
-  ]);
 
+  const { compareBSummary, compareBSummaryFor } = useComparisonSummary(core,compareState,setScopeError);
   const start = async () => {
-    if (startReason || pendingStartRef.current) return;
+    if (startReason || !deviceTarget.expectedTarget || pendingStartRef.current) return;
     const operation = crypto.randomUUID();
     for (const timing of startTiming.current!.begin(operation, s!.core_instance_id))
       logStartTiming(timing);
     ++recordGeneration.current.ended;
-    ++summaryGeneration.current;
+    cancelQuery();
+    liveViewport.current={follow:true};endedViewport.current={follow:true};
     setNewTest(false);
     setEndedView(null);
     setLiveRange(undefined);
@@ -623,6 +300,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       await core.command(
         'start',
         {
+          expected_target: deviceTarget.expectedTarget,
           name: testName.trim() || `性能测试 ${new Date().toLocaleString('zh-CN')}`,
           selected_metrics: selected,
           sample_period_ms: samplePeriod,
@@ -639,6 +317,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       const timing = startTiming.current!.requestError(operation);
       if (timing) logStartTiming(timing);
       setScopeError('prepare', errorText(e));
+      if((e as {code?:string}).code==='target_changed')deviceTarget.setRetryPreparation(n=>n+1);
     } finally {
       if (pendingStartRef.current === operation) {
         pendingStartRef.current = null;
@@ -698,14 +377,6 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     }
   };
 
-  const registerJob = async (id: string, type: AuxJob['type']) => {
-    const job = await core.command<Omit<AuxJob, 'type'>>(
-      type === 'archive' ? 'get_archive' : 'get_maintenance',
-      { job_id: id },
-    );
-    setAuxJobs(old => [...old.filter(j => j.id !== id), { ...job, type }]);
-  };
-
   const handleMaintenanceSucceeded = useCallback(
     (job: AuxJob) => {
       void historyState.refreshHistory();
@@ -745,6 +416,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const preparing =
     showingLive && (operationPreparing || s?.lifecycle === 'starting' || !!pendingStart);
   const currentElapsedMs = operationPreparing || pendingStart ? 0 : s?.session?.elapsed_ms ?? 0;
+  const starting = operationPreparing || s?.lifecycle === 'starting' || !!pendingStart;
   const statusSession =
     !pendingStart &&
     !newTest &&
@@ -772,19 +444,25 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const canEditLabel = state.connected && showingLive && s?.lifecycle === 'recording';
   useEffect(() => setEditingLabel(null), [recordId, canEditLabel]);
 
+  const liveViewport=useRef<{view?:TimeRange;follow:boolean}>({follow:true});
+  const replayViewport=useRef<{view?:TimeRange;follow:boolean}>({follow:true});
+  const endedViewport=useRef<{view?:TimeRange;follow:boolean}>({follow:true});
+  const compareViewport=useRef<{view?:TimeRange;follow:boolean}>({follow:true});
   const recordDuration = showingLive
     ? s?.session?.elapsed_ms ?? 0
     : activeDetail
       ? recordDurationMs(activeDetail.record)
       : 0;
 
+  const exportKey = page==='compare'?compareState.key:JSON.stringify([page,recordId,activeAppliedRange]);
+  useEffect(()=>{setShowExport(false);setExportSelection({enabled:false,selectedOnly:false});},[exportKey]);
   const beginExport = () =>
     act('export', async () => {
       const exportDetail = compareState.comparisonExport ? compareBDetail : activeDetail;
-      if (!exportDetail) return;
+      if (!exportDetail || !state.connected || inspectorStale || summaryPending || (compareState.comparisonExport && !compareState.ready)) return;
       let payload: Record<string, unknown> = compareState.comparisonExport
         ? {
-            ...compareState.buildComparisonPayload(regression),
+            ...compareState.payload,
             include_screenshots: includeShots,
             include_device_logs: includeLogs,
           }
@@ -808,11 +486,11 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
             : { selection: exportSelection.b }),
         };
       }
-      const response = await core.command<{ job_id: string }>(
+      const response = await core.command<{ job_id: string; job?: ExportJob }>(
         compareState.comparisonExport ? 'export_comparison' : 'export_report',
         payload,
       );
-      const job = await core.command<ExportJob>('get_export', { job_id: response.job_id });
+      const job = response.job ?? await core.command<ExportJob>('get_export', { job_id: response.job_id });
       setJobs(old => [...old.filter(j => j.id !== job.id), job]);
       setShowExport(false);
       setShowJobs(true);
@@ -964,7 +642,10 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
         }
       }
     } catch (e) {
-      if (current === summaryGeneration.current) setScopeError(pageRef.current, errorText(e));
+      if (current === summaryGeneration.current) {
+        restoreSelection(targetScope);
+        setScopeError(targetScope==='history'?'history':'prepare', errorText(e));
+      }
     } finally {
       if (summaryQuery.current?.id === queryId) summaryQuery.current = null;
       if (current === summaryGeneration.current) setSummaryPending(false);
@@ -981,7 +662,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     liveSummaryFor?.to_ms === liveRange?.to_ms;
 
   useEffect(() => {
-    if (!showingLive || !recordId || settledSummary) return;
+    if (!showingLive || preparing || !recordId || settledSummary) return;
     let alive = true;
     let inFlight = false;
     let queryId: string | undefined;
@@ -1025,6 +706,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     core,
     recordId,
     showingLive,
+    preparing,
     settledSummary,
     stableSelection,
     liveRange?.from_ms,
@@ -1101,7 +783,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   });
   const hasInspectorData = showingLive || showingResult;
   const inspectorOpen =
-    page !== 'diagnostics' &&
+    hasInspectorData && !preparing && page !== 'diagnostics' &&
     (inspectorPrefs[page] !== undefined ? inspectorPrefs[page]! : hasInspectorData);
   const setPageInspectorOpen = (next: boolean) => {
     if (page === 'diagnostics') return;
@@ -1181,7 +863,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           >
             <h2 id="exit-title">退出 PerfCat</h2>
             <p>
-              {running
+              {starting ? '启动仍在准备中，退出将取消本次启动。' : running
                 ? '测试仍在进行。结束并确认本地保存后，程序才会退出。'
                 : '退出前处理尚未结束的导出任务。'}
             </p>
@@ -1237,7 +919,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   )
                 }
               >
-                {running
+                {starting ? '取消启动后退出' : running
                   ? '结束并保存后退出'
                   : exitMode === 'cancel'
                     ? '取消导出并退出'
@@ -1280,7 +962,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           aria-label={page === 'prepare' ? '设备与采集设置' : '本地记录'}
         >
           <div className="sidebar-heading">
-            <b>{page === 'prepare' ? '设备与应用' : '本地记录'}</b>
+            <b>{page === 'prepare' ? (showingResult?'测试结果':'设备与应用') : '本地记录'}</b>
             <div className="sidebar-heading-actions">
               {page === 'history' && !collapsed && (
                 <FloatingPanel
@@ -1313,10 +995,17 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
             </div>
           </div>
           <div className="sidebar-content">
-            {page === 'prepare' ? (
+            {page==='prepare' && showingResult && activeDetail ? (
+              <section className="panel">
+                <h3>已保存的采集配置</h3>
+                <p>{activeDetail.record.target?.model} · {activeDetail.record.target?.package}</p>
+                <p>{activeDetail.record.selected_metrics.length} 项采集指标</p>
+                <ul>{activeDetail.record.selected_metrics.map(id=><li key={id}>{names[id]??id}</li>)}</ul>
+              </section>
+            ) : page === 'prepare' ? (
               <PrepareSidebar
                 core={core}
-                snapshot={s}
+                snapshot={locked||deviceTarget.confirmed||showingResult?s:s?{...s,target:null,capabilities:[],frame_target:undefined}:s}
                 connected={state.connected}
                 locked={locked}
                 preparing={preparing}
@@ -1353,6 +1042,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     'window',
                     async () => {
                       await core.command('select_window', { layer_name: layer });
+                      deviceTarget.confirm();
                     },
                     'prepare',
                   )
@@ -1361,7 +1051,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   void act(
                     'probe',
                     async () => {
-                      if (!s?.target) {
+                      if (!deviceTarget.confirmed || !s?.target) {
                         deviceTarget.setRetryPreparation(n => n + 1);
                         return;
                       }
@@ -1609,6 +1299,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 pageOffsets={activeView.pageOffsets}
                 onStartNewTest={() => {
                   setNewTest(true);
+                  deviceTarget.setRetryPreparation(n => n + 1);
                   setPage('prepare');
                   setEndedView(null);
                 }}
@@ -1827,18 +1518,14 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 regression={regression}
                 setRegression={setRegression}
                 comparison={compareState.comparison}
+                result={compareState.result} readyToCompare={compareState.ready}
                 setComparison={compareState.setComparison}
                 compareBusy={compareBusy}
                 onRunCompare={() =>
                   void act(
                     'compare',
                     async () => {
-                      const result = await core.command<{ metrics: Comparison[] }>(
-                        'compare_records',
-                        compareState.buildComparisonPayload(regression),
-                      );
-                      compareState.setComparison(result.metrics);
-                      setCompareViewTab('table');
+                      if (await compareState.run()) setCompareViewTab('table');
                     },
                     'compare',
                   )
@@ -1897,7 +1584,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     </select>
                   </label>
                   <div className="actions">
-                    <button onClick={() => void beginExport()} disabled={!!globalBusy}>
+                    <button onClick={() => void beginExport()} disabled={!!globalBusy||summaryPending||inspectorStale||!state.connected||(compareState.comparisonExport&&!compareState.ready)}>
                       导出 HTML 与 Excel
                     </button>
                   </div>
@@ -1973,9 +1660,9 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   <h3>还没有已保存的测试记录</h3>
                   <p className="subtle">完成一次性能测试或导入 .aprof 数据包后，即可在此回放曲线并导出报告。</p>
                   <div className="actions">
-                    <button type="button" className="primary" onClick={() => setPage('prepare')}>
+                    {!locked && <button type="button" className="primary" onClick={() => {setEndedView(null);setNewTest(true);setPage('prepare');}}>
                       开始新测试
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       disabled={running || !state.connected}
@@ -2003,6 +1690,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               </section>
             ) : page === 'compare' && compareViewTab === 'table' ? null : (
               <MetricWorkspace
+                key={showingLive?'live':page}
+                viewport={showingLive?liveViewport:page==='history'?replayViewport:page==='compare'?compareViewport:endedViewport}
                 metadataRevision={
                   showingLive ? statusSession?.metadata_revision : activeDetail?.record.metadata_revision
                 }
@@ -2081,12 +1770,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           live={showingLive}
           onCollapse={() => setPageInspectorOpen(false)}
           onCancel={() => {
-            ++summaryGeneration.current;
-            setSummaryPending(false);
-            if (summaryQuery.current) {
-              void core.command('cancel_query', { query_id: summaryQuery.current.id }).catch(() => {});
-              summaryQuery.current = null;
-            }
+            cancelQuery();
+            restoreSelection(showingLive ? 'live' : page === 'history' ? 'history' : 'ended');
           }}
           stale={inspectorStale}
           resultRange={activeSummaryFor}
@@ -2148,7 +1833,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               void act(
                 'imported',
                 async () => {
-                  await historyState.refreshHistory();
+                  if(page==='history') await historyState.refreshHistory();
                   await openRecordInto('history', id);
                 },
                 'history',

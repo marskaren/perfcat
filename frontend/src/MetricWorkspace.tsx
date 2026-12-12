@@ -11,12 +11,18 @@ import type {Point} from './Chart';
 import type {TimeRange,Timeline} from './workspace-model';
 import {rangeText,displayedMetrics,preference} from './workspace-model';
 
-export function MetricWorkspace({core,recordId,durationMs,origin='0',fpsThreshold,metrics,labels,live,points=[],selection,onSelection,onError,compare,status,onEditLabel,metadataRevision,currentLabel,savedLabels=[],onVisibleMetricsChange}:{currentLabel?:Marker;savedLabels?:Marker[];onEditLabel?:(label:SceneLabel)=>void;onVisibleMetricsChange?:(ids:string[])=>void;metadataRevision?:string;status?:ReactNode|((timeline:Timeline|null)=>ReactNode);core:CoreBridge;recordId?:string;durationMs:number;origin?:string;fpsThreshold?:number;metrics:string[];labels:Record<string,string>;live:boolean;points?:Point[];selection?:TimeRange;onSelection:(range?:TimeRange)=>void;onError:(e:string)=>void;compare?:{recordId:string;range?:TimeRange}}){
- const [view,setView]=useState<TimeRange>();const [follow,setFollow]=useState(true);const [timeline,setTimeline]=useState<Timeline|null>(null);const [baseline,setBaseline]=useState<Timeline|null>(null);const [from,setFrom]=useState('0'),[to,setTo]=useState('');const [overview,setOverview]=useState<Timeline|null>(null);const generation=useRef(0);const latestError=useRef(onError);latestError.current=onError;
+export function MetricWorkspace({viewport,core,recordId,durationMs,origin='0',fpsThreshold,metrics,labels,live,points=[],selection,onSelection,onError,compare,status,onEditLabel,metadataRevision,currentLabel,savedLabels=[],onVisibleMetricsChange}:{viewport?:{current:{view?:TimeRange;follow:boolean;record?:string}};currentLabel?:Marker;savedLabels?:Marker[];onEditLabel?:(label:SceneLabel)=>void;onVisibleMetricsChange?:(ids:string[])=>void;metadataRevision?:string;status?:ReactNode|((timeline:Timeline|null)=>ReactNode);core:CoreBridge;recordId?:string;durationMs:number;origin?:string;fpsThreshold?:number;metrics:string[];labels:Record<string,string>;live:boolean;points?:Point[];selection?:TimeRange;onSelection:(range?:TimeRange)=>void;onError:(e:string)=>void;compare?:{recordId:string;range?:TimeRange}}){
+ const [view,setView]=useState<TimeRange|undefined>(viewport?.current.record===recordId?viewport?.current.view:undefined);const [follow,setFollow]=useState(viewport?.current.record===recordId?(viewport?.current.follow??true):true);const [timeline,setTimeline]=useState<Timeline|null>(null);const [baseline,setBaseline]=useState<Timeline|null>(null);const [from,setFrom]=useState('0'),[to,setTo]=useState('');const [overview,setOverview]=useState<Timeline|null>(null);const generation=useRef(0);const latestError=useRef(onError);latestError.current=onError;
  const [visible,setVisible]=useState(()=>displayedMetrics(metrics,preference<string[]|null>('chart-order',null)));const onDisplay=useCallback((ids:string[])=>setVisible(old=>old.join('|')===ids.join('|')?old:ids),[]);
  useEffect(()=>onVisibleMetricsChange?.(visible),[visible,onVisibleMetricsChange]);
  const queried=Array.from(new Set([...visible,...metrics.filter(id=>id==='tool_jank'||id==='tool_big_jank')]));const key=queried.join('|');const tick=live?Math.floor(durationMs/1000):0;
- useEffect(()=>{setView(undefined);setTimeline(null);setBaseline(null);setOverview(null);setFollow(true);setFrom('0');setTo('');},[recordId]);
+ useEffect(()=>{if(viewport)viewport.current={view,follow,record:recordId};},[viewport,view,follow,recordId]);
+ const lastRecord=useRef(recordId);
+ useEffect(()=>{
+   if(lastRecord.current===recordId)return;
+   lastRecord.current=recordId;
+   setView(undefined);setTimeline(null);setBaseline(null);setOverview(null);setFollow(true);setFrom('0');setTo('');
+ },[recordId]);
  useEffect(()=>{
   if(!recordId||durationMs<=0)return;const current=++generation.current;let alive=true;const queryId=crypto.randomUUID();
   const range=view??{from_ms:live&&follow?Math.max(0,durationMs-600000):0,to_ms:durationMs};
@@ -24,7 +30,7 @@ export function MetricWorkspace({core,recordId,durationMs,origin='0',fpsThreshol
   return()=>{alive=false;clearTimeout(timer);void core.command('cancel_query',{query_id:queryId}).catch(()=>{});};
  },[core,recordId,key,view,follow,tick,live,metadataRevision]);
  useEffect(()=>{
-  if(!compare?.recordId||!recordId||!durationMs){setBaseline(null);return;}let alive=true;const queryId=crypto.randomUUID();
+  setBaseline(null);if(!compare?.recordId||!recordId||!durationMs)return;let alive=true;const queryId=crypto.randomUUID();
   void core.command<Timeline>('query_timeline',{record_id:compare.recordId,...(compare.range?{from_ms:compare.range.from_ms,to_ms:compare.range.to_ms}:{}),metric_ids:visible,max_points:1000,query_id:queryId}).then(result=>{if(alive)setBaseline(result);}).catch(e=>{if(alive)latestError.current(errorText(e));});return()=>{alive=false;void core.command('cancel_query',{query_id:queryId}).catch(()=>{});};
  },[core,recordId,compare?.recordId,compare?.range?.from_ms,compare?.range?.to_ms,key]);
  const overviewTick=live?Math.floor(durationMs/30000):0;
