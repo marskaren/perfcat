@@ -10,7 +10,23 @@ export function useReportOptions() {
   const [showExport, setShowExport] = useState(false);
   const [savedMessage, setSavedMessage] = useState('');
   const exportTriggerRef = useRef<HTMLElement | null>(null);
+  const submitting = useRef(false);
+  const [exportPending, setExportPending] = useState(false);
+  const submitOnce = async (action: () => Promise<void>) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setExportPending(true);
+    setSavedMessage('');
+    try {
+      await action();
+    } finally {
+      submitting.current = false;
+      setExportPending(false);
+    }
+  };
   return {
+    submitOnce,
+    exportPending,
     includeShots,
     setIncludeShots,
     includeLogs,

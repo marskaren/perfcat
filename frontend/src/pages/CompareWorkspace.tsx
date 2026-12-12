@@ -274,7 +274,9 @@ function SlotCard({
           </div>
           {diffPkg && <span className="badge badge-helper">不同应用，仅支持并排查看</span>}
           {sameRecord && <span className="badge badge-deferred">同一记录不同区间对比</span>}
-          <div className="slot-range-row">
+          {slot.loading ? <p role="status">正在读取记录…</p> : !slot.detail ? (
+            <p role="alert">读取失败，请重新选择记录。</p>
+          ) : <div className="slot-range-row">
             <label>
               分析区间
               <select
@@ -337,7 +339,7 @@ function SlotCard({
                 )}
               </div>
             )}
-          </div>
+          </div>}
           {slot.rangeError && (
             <p role="alert" className="slot-range-error">
               {slot.rangeError}
@@ -402,7 +404,8 @@ export function CompareWorkspace({
   setViewTab: Dispatch<SetStateAction<'table' | 'chart'>>;
 }) {
   return (
-    <div className="comparison-workspace">
+    <div className={`comparison-workspace ${viewTab === 'chart' && slots.a && slots.b ? 'with-chart' : ''}`}>
+      <div className="compare-setup">
       <div className="compare-slots-row">
         <SlotCard
           core={core}
@@ -423,7 +426,7 @@ export function CompareWorkspace({
           type="button"
           className="swap-slots-btn"
           title="交换 A / B"
-          disabled={!slots.a && !slots.b}
+          disabled={(!slots.a && !slots.b) || slots.a?.loading || slots.b?.loading}
           onClick={onSwap}
         >
           ⇄ 交换 A/B
@@ -448,6 +451,7 @@ export function CompareWorkspace({
       {(slots.a || slots.b) && (
         <details className="compare-controls" open={!comparison}>
           <summary>比较配置与门限（差值方向 B − A · A/B 各自保留所选时长）</summary>
+          <div className="compare-parameters">
           <label>
             FPS 最大相对回退（%）
             <input
@@ -507,20 +511,13 @@ export function CompareWorkspace({
               </optgroup>
             </select>
           </label>
-          <div className="actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={!readyToCompare || !!compareBusy}
-              onClick={onRunCompare}
-            >
-              比较这两条记录
-            </button>
           </div>
         </details>
       )}
+      </div>
 
       {(slots.a || slots.b) && (
+        <div className="compare-action-row">
         <div className="compare-view-tabs" role="tablist" aria-label="对比视图切换">
           <button
             type="button"
@@ -540,19 +537,35 @@ export function CompareWorkspace({
           >
             叠加曲线
           </button>
-            <button
-              type="button"
-              disabled={!readyToCompare||!!compareBusy}
-              onClick={onExportComparison}
-            >
-              导出比较报告
-            </button>
+        </div>
+          <button
+            type="button"
+            className={comparison ? undefined : 'primary'}
+            disabled={!readyToCompare || !!compareBusy}
+            onClick={onRunCompare}
+          >
+            {compareBusy === 'compare' ? '正在比较…' : comparison ? '重新比较' : '比较这两条记录'}
+          </button>
+          <button
+            type="button"
+            disabled={!readyToCompare || !!compareBusy}
+            onClick={onExportComparison}
+          >
+            导出比较报告
+          </button>
         </div>
       )}
 
+      {viewTab === 'table' && slots.a && slots.b && !comparison && (
+        <p className="compare-next" role="status">
+          {compareBusy === 'compare' ? '正在生成比较结果…'
+            : readyToCompare ? '当前条件还没有结论，请点击「比较这两条记录」。'
+            : '请等待记录加载完成，并检查两侧的分析区间。'}
+        </p>
+      )}
       {viewTab === 'table' && comparison && (
         <div className="table-wrap compare-result-table">
-          <p>FPS 最大相对回退 {regression}% · {result?.notice}</p>
+          <p>FPS 最大相对回退 {regression}%{result?.notice && ` · ${result.notice}`}</p>
           {result?.single_sided_metrics?.map(m=><p key={m.metric_id}>仅 {m.side.toUpperCase()} · {names[m.metric_id]??m.metric_id} · {m.reason}</p>)}
           <table>
             <thead>

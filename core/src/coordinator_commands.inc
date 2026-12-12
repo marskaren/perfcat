@@ -198,14 +198,12 @@ void Coordinator::handle_history(const json &c, const std::string &name,
   if (name == "read_record") {
     if (record_maintenance_busy(p.at("record_id")))
       throw Error("maintenance_busy", "记录维护进行中，请稍后读取");
-    std::optional<std::pair<double, double>> range;
-    if (p.contains("interval"))
-      range = {{p["interval"].at("from_ms").get<double>(),
-                p["interval"].at("to_ms").get<double>()}};
-    async(c, "read_record", [this, p, range] {
-      return storage_.read(p.at("record_id").get<std::string>(),
+    async(c, "read_record", [this, p] {
+      const auto id = p.at("record_id").get<std::string>();
+      const auto record = storage_.record(id);
+      return storage_.read(id,
                            p.value("offset", 0U), p.value("limit", 1000U),
-                           range);
+                           capture_policy::record_interval(p, "interval", record), &record);
     });
     return;
   }
@@ -214,16 +212,13 @@ void Coordinator::handle_history(const json &c, const std::string &name,
         record_maintenance_busy(p.at("record_b")))
       throw Error("maintenance_busy", "所选记录正在维护，请稍后对比");
     async(c, "compare_records", [this, p] {
-      auto range =
-          [&](const char *key) -> std::optional<std::pair<double, double>> {
-        if (!p.contains(key) || p[key].is_null())
-          return std::nullopt;
-        return {{p[key].at("from_ms").get<double>(),
-                 p[key].at("to_ms").get<double>()}};
-      };
-      auto a = storage_.read(p.at("record_a"), 0, 0, range("interval_a")),
-           b = storage_.read(p.at("record_b"), 0, 0, range("interval_b"));
-      capture_policy::require_revisions(p, a.at("record"), b.at("record"));
+      const auto first = storage_.record(p.at("record_a"));
+      const auto second = storage_.record(p.at("record_b"));
+      capture_policy::require_revisions(p, first, second);
+      const auto range_a = capture_policy::record_interval(p, "interval_a", first);
+      const auto range_b = capture_policy::record_interval(p, "interval_b", second);
+      auto a = storage_.read(p.at("record_a"), 0, 0, range_a, &first),
+           b = storage_.read(p.at("record_b"), 0, 0, range_b, &second);
       return compare_records(a, b, p.value("options", json::object()));
     });
     return;
@@ -242,8 +237,8 @@ void Coordinator::handle_report(const json &c, const std::string &name,
     if (r.value("lifecycle", "") != "ended" ||
         a.value("lifecycle", "") != "ended")
       throw Error("record_unsealed", "请先结束并保存两条记录");
-    a["_report_interval"] = p.value("interval_a", json(nullptr));
-    r["_report_interval"] = p.value("interval_b", json(nullptr));
+    a["_report_interval"] = capture_policy::report_interval(p, "interval_a", a);
+    r["_report_interval"] = capture_policy::report_interval(p, "interval_b", r);
     if (p.contains("selection_a"))
       a["_report_selection"] = p["selection_a"];
     if (p.contains("selection_b"))
@@ -266,7 +261,7 @@ void Coordinator::handle_report(const json &c, const std::string &name,
     if (r.value("lifecycle", "") != "ended" ||
         r.value("sealed_data_revision", "0") == "0")
       throw Error("record_unsealed", "请先结束并保存这条记录");
-    r["_report_interval"] = p.value("interval", json(nullptr));
+    r["_report_interval"] = capture_policy::report_interval(p, "interval", r);
     if (p.contains("selection"))
       r["_report_selection"] = p["selection"];
     r["_report_selected_only"] = p.value("selected_only", false);

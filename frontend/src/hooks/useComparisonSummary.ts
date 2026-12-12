@@ -1,60 +1,48 @@
 import { useEffect, useState } from 'react';
-import type { PageId } from '../constants';
 import { errorText, type CoreBridge } from '../bridge';
 import type { Summary } from '../protocol';
-import type { TimeRange } from '../workspace-model';
-import type { useCompareSlots } from './useCompareSlots';
-export function useComparisonSummary(
-  core: CoreBridge,
-  compareState: ReturnType<typeof useCompareSlots>,
-  setScopeError: (scope: PageId, message: string | null) => void,
-) {
-  const [compareBSummary, setCompareBSummary] = useState<Summary | null>(null);
-  const [compareBSummaryFor, setCompareBSummaryFor] = useState<TimeRange | undefined>();
-  // Query range summary for Compare B slot when its range changes
+import type { CompareSlotState } from './useCompareSlots';
+
+export function useComparisonSummary(core: CoreBridge, slot?: CompareSlotState) {
+  const [result, setResult] = useState<{ key: string; summary?: Summary; error?: string }>();
+  const [attempt, setAttempt] = useState(0);
+  const record = slot?.detail?.record;
+  const ready = !!record && !slot?.loading && !slot?.rangeError && core.getState().connected;
+  const instance = core.getState().snapshot?.core_instance_id;
+  const key = JSON.stringify([
+    instance, record?.id, record?.sealed_data_revision, record?.analysis_revision,
+    record?.metadata_revision, slot?.range, attempt,
+  ]);
+
   useEffect(() => {
-    const bSlot = compareState.slots.b;
-    setCompareBSummary(null);
-    setCompareBSummaryFor(undefined);
-    if (!bSlot?.detail) {
-      setCompareBSummary(null);
-      setCompareBSummaryFor(undefined);
-      return;
-    }
-    if (!bSlot.range) {
-      setCompareBSummary(bSlot.detail.summary);
-      setCompareBSummaryFor(undefined);
-      return;
-    }
-    let alive = true;
+    setResult(undefined);
+    if (!ready || !record) return;
+    // A paginated read_record can carry only the summary of its filter.
+    // Even for the whole recording, ask Core for this exact revision.
+    const { id, sealed_data_revision, analysis_revision, metadata_revision } = record;
     const queryId = crypto.randomUUID();
-    void core
-      .command<{ summary: Summary }>('query_range_summary', {
-        record_id: bSlot.recordId,
-        interval: bSlot.range,
-        query_id: queryId,
-      })
-      .then((r) => {
-        if (alive) {
-          setCompareBSummary(r.summary);
-          setCompareBSummaryFor(bSlot.range);
-        }
-      })
-      .catch((e) => {
-        if (alive) setScopeError('compare', errorText(e));
-      });
+    let alive = true;
+    void core.command<{ summary: Summary }>('query_range_summary', {
+      record_id: id,
+      expected_revisions: { sealed_data_revision, analysis_revision, metadata_revision },
+      ...(slot?.range ? { interval: slot.range } : {}),
+      query_id: queryId,
+    }).then(({ summary }) => {
+      if (alive) setResult({ key, summary });
+    }).catch(e => {
+      if (alive) setResult({ key, error: errorText(e) });
+    });
     return () => {
       alive = false;
       void core.command('cancel_query', { query_id: queryId }).catch(() => {});
     };
-  }, [
-    core,
-    compareState.slots.b?.recordId,
-    compareState.slots.b?.detail,
-    compareState.slots.b?.range?.from_ms,
-    compareState.slots.b?.range?.to_ms,
-    setScopeError,
-  ]);
+  }, [core, key, ready, record, slot?.range]);
 
-  return { compareBSummary, compareBSummaryFor };
+  const current = ready && result?.key === key ? result : undefined;
+  return {
+    summary: current?.summary ?? null,
+    pending: ready && !current,
+    error: current?.error,
+    retry: () => setAttempt(n => n + 1),
+  };
 }

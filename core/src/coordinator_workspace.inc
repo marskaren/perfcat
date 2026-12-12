@@ -17,8 +17,7 @@ if(name=="query_timeline"||name=="query_range_summary"||name=="query_label_summa
    auto result=storage_.label_summary(frozen,p.at("selection"),checkpoint);result["request_id"]=qid;result["query_id"]=qid;return result;
   }
   if(name=="query_timeline")return storage_.timeline(frozen,p,checkpoint);
-  std::optional<std::pair<double,double>>range;if(p.contains("interval"))range={{p["interval"].at("from_ms").get<double>(),p["interval"].at("to_ms").get<double>()}};
-  auto duration=(number(frozen,"end_host_ns")-number(frozen,"actual_start_host_ns"))/1e6;if(range){if(range->first>=duration)throw Error("invalid_range","选区起点已超出记录范围");range->second=std::min(range->second,duration);}
+  const auto range = capture_policy::record_interval(p, "interval", frozen);
   auto result=storage_.read(frozen.at("id"),0,0,range,&frozen,checkpoint);checkpoint();
   return json{{"summary",result.at("summary")},{"actual_interval",result.at("interval")},{"query_id",qid},{"source_revisions",{{"sealed_data_revision",frozen.value("sealed_data_revision","0")},{"analysis_revision",frozen.value("analysis_revision","1")},{"metadata_revision",frozen.value("metadata_revision","1")},{"watermark",frozen.value("persisted_watermark",json::object())}}}};
  });return true;

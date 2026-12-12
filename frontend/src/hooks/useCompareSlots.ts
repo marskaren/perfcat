@@ -36,6 +36,14 @@ export function recordDurationMs(record?: RecordInfo): number {
   return Math.max(0, relativeMilliseconds(record.end_host_ns, record.actual_start_host_ns ?? '0') ?? 0);
 }
 
+function rangeError(range: TimeRange, durationMs: number) {
+  const { from_ms: from, to_ms: to } = range;
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return '请输入有效数字';
+  if (from < 0 || to < 0) return '起止时间不能为负数';
+  if (to <= from) return '终点时间必须大于起点时间';
+  if (to > durationMs) return `终点时间不能超过记录时长（${(durationMs / 1000).toFixed(3)} 秒）`;
+}
+
 export function validateCustomRange(
   fromText: string,
   toText: string,
@@ -43,18 +51,12 @@ export function validateCustomRange(
 ): { range?: TimeRange; error?: string } {
   const fromTrim = fromText.trim();
   const toTrim = toText.trim();
-  if (!fromTrim && !toTrim) return { range: undefined, error: undefined };
   const fromSec = Number(fromTrim === '' ? '0' : fromTrim);
   const toSec = Number(toTrim);
   if (!toTrim) return { error: '请输入区间终点秒数' };
-  if (!Number.isFinite(fromSec) || !Number.isFinite(toSec)) return { error: '请输入有效数字' };
-  if (fromSec < 0 || toSec < 0) return { error: '起止时间不能为负数' };
-  if (toSec <= fromSec) return { error: '终点时间必须大于起点时间' };
-  const durationSec = durationMs / 1000;
-  if (durationSec > 0 && toSec > durationSec + 0.001) {
-    return { error: `终点时间不能超过记录时长（${durationSec.toFixed(1)} 秒）` };
-  }
-  return { range: { from_ms: Math.round(fromSec * 1000), to_ms: Math.round(toSec * 1000) } };
+  const range = { from_ms: Math.round(fromSec * 1000), to_ms: Math.round(toSec * 1000) };
+  const error = rangeError(range, durationMs);
+  return error ? { error } : { range };
 }
 
 export function useCompareSlots({
@@ -83,7 +85,6 @@ export function useCompareSlots({
         [side]: {
           recordId: record.id,
           info: record,
-          detail: old[side]?.recordId === record.id ? old[side]?.detail : undefined,
           loading: true,
           range: initialRange,
           rangeSource: initialRange ? 'chart' : 'whole',
@@ -98,7 +99,6 @@ export function useCompareSlots({
           record_id: record.id,
           offset: 0,
           limit: 200,
-          ...(initialRange ? { interval: initialRange } : {}),
         });
         if (gen !== slotGen.current[side]) return;
         setSlots(old => {
@@ -111,6 +111,7 @@ export function useCompareSlots({
               info: result.record,
               detail: result,
               loading: false,
+              rangeError: cur.range && rangeError(cur.range, recordDurationMs(result.record)),
             },
           };
         });
@@ -144,7 +145,7 @@ export function useCompareSlots({
           labelId: undefined,
           customFrom: initialRange ? String((initialRange.from_ms / 1000).toFixed(2)) : '0',
           customTo: initialRange ? String((initialRange.to_ms / 1000).toFixed(2)) : '',
-          rangeError: undefined,
+          rangeError: initialRange && rangeError(initialRange, recordDurationMs(detail.record)),
         },
       }));
     },
@@ -158,9 +159,10 @@ export function useCompareSlots({
   }, []);
 
   const swapSlots = useCallback(() => {
+    if (slots.a?.loading || slots.b?.loading) return;
     setComparison(null);
     setSlots(old => ({ a: old.b, b: old.a }));
-  }, []);
+  }, [slots.a?.loading, slots.b?.loading]);
 
   const setSlotRangeMode = useCallback((side: 'a' | 'b', source: SlotRangeSource) => {
     setComparison(null);
@@ -184,7 +186,9 @@ export function useCompareSlots({
             rangeSource: 'label',
             labelId: firstMarker?.id ?? firstMarker?.marker_id ?? '',
             range: firstMarker?.interval,
-            rangeError: firstMarker ? undefined : '该记录没有可分析的 Label',
+            rangeError: firstMarker?.interval
+              ? rangeError(firstMarker.interval, recordDurationMs(cur.detail?.record))
+              : '该记录没有可分析的 Label',
           },
         };
       }
@@ -216,8 +220,8 @@ export function useCompareSlots({
           labelId,
           range: marker?.interval,
           rangeError:
-            marker?.interval && marker.interval.to_ms > marker.interval.from_ms
-              ? undefined
+            marker?.interval
+              ? rangeError(marker.interval, recordDurationMs(cur.detail?.record))
               : '此标记尚无可分析区间',
         },
       };
@@ -246,6 +250,14 @@ export function useCompareSlots({
   }, []);
 
   const setSlotChartRange = useCallback((side: 'a' | 'b', range?: TimeRange) => {
+    const slot = slots[side];
+    if (!slot?.detail) return;
+    const problem = range && rangeError(range, recordDurationMs(slot.detail.record));
+    if (problem) {
+      setSlotNotice(problem);
+      return;
+    }
+    setSlotNotice(null);
     setComparison(null);
     setSlots(old => {
       const cur = old[side];
@@ -268,7 +280,7 @@ export function useCompareSlots({
         },
       };
     });
-  }, []);
+  }, [slots]);
 
   const handleDeletedRecord = useCallback((deletedId: string) => {
     setSlots(old => {

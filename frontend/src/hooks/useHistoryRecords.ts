@@ -42,6 +42,7 @@ export function useHistoryRecords({
   const [historyTotal, setHistoryTotal] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadedOnce, setHistoryLoadedOnce] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const requestGen = useRef(0);
@@ -84,6 +85,7 @@ export function useHistoryRecords({
       if (!connected) return;
       const gen = ++requestGen.current;
       setHistoryLoading(true);
+      setHistoryError(null);
       setScopeError('history', null);
       try {
         const result = await fetchPage(core,
@@ -99,8 +101,7 @@ export function useHistoryRecords({
         setHistoryLoadedOnce(true);
       } catch (e) {
         if (gen === requestGen.current) {
-          setScopeError('history', errorText(e));
-          setHistoryLoadedOnce(true);
+          setHistoryError(errorText(e));
         }
       } finally {
         if (gen === requestGen.current) setHistoryLoading(false);
@@ -160,6 +161,8 @@ export function useHistoryRecords({
     historyTotal,
     historyLoading,
     historyLoadedOnce,
+    historyError,
+    filterChanging: composing || historyFilter !== debouncedFilter || historyTag !== debouncedTag,
     hasActiveFilters,
     clearFilters,
     refreshHistory,

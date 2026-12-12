@@ -37,6 +37,7 @@ export function RangeInspector({
   onCancel,
   onCollapse,
   title = '区间统计',
+  emptyMessage = '开始测试后，将在此展示全程及所选区间的聚合统计',
 }: {
   summary: Summary | null;
   pending: boolean;
@@ -48,6 +49,7 @@ export function RangeInspector({
   onCancel?: () => void;
   onCollapse?: () => void;
   title?: string;
+  emptyMessage?: string;
 }) {
   const emptyIdle = !summary && !pending && !live;
   const status = pending
@@ -75,11 +77,11 @@ export function RangeInspector({
       </header>
       {emptyIdle ? (
         <div className="range-identity">
-          <span role="status">开始测试后，将在此展示全程及所选区间的聚合统计</span>
+          <span role="status">{emptyMessage}</span>
         </div>
       ) : (
         <div className="range-identity">
-          {pending && <button onClick={onCancel}>取消统计</button>}
+          {pending && onCancel && <button onClick={onCancel}>取消统计</button>}
           <b>{rangeText(range)}</b>
           {status && <span role="status">{status}</span>}
         </div>

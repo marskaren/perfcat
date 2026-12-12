@@ -7,8 +7,10 @@ import type { CSSProperties } from 'react';
 import { bridge, errorText } from './bridge';
 import type { CoreBridge } from './bridge';
 import { active } from './protocol';
-import type { ExportJob, Summary } from './protocol';
-import { useRecordViews } from './hooks/useRecordViews';
+import type { ExportJob } from './protocol';
+import { useRecordView } from './hooks/useRecordViews';
+import { useLiveAnalysis } from './hooks/useRangeAnalysis';
+import { useSavedResult } from './hooks/useSavedResult';
 import { MetricWorkspace } from './MetricWorkspace';
 import { StartupLoading } from './StartupLoading';
 import { CaptureProgress } from './CaptureProgress';
@@ -131,9 +133,12 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   }, [core, state.connected, running, page, s?.save_directory]);
 
   const { selected, setSelected, strictStart, setStrictStart, attachmentOptions, setAttachmentOptions, testName, setTestName, targetFps, setTargetFps, expectation, setExpectation, changeConditions, setChangeConditions, nextConditions, setNextConditions, samplePeriod, setSamplePeriod, fpsLow, setFpsLow, shortcutsEnabled, setShortcutsEnabled, thresholdRules, setThresholdRules, templateName, setTemplateName, templates, setTemplates } = useCaptureDraft();
-  const { includeShots, setIncludeShots, includeLogs, setIncludeLogs, exportSelection, setExportSelection, showExport, setShowExport, savedMessage, setSavedMessage, exportTriggerRef } = useReportOptions();
+  const { submitOnce, exportPending, includeShots, setIncludeShots, includeLogs, setIncludeLogs, exportSelection, setExportSelection, showExport, setShowExport, savedMessage, setSavedMessage, exportTriggerRef } = useReportOptions();
   const { pendingStart, setPendingStart, pendingStartRef, startTiming, logStartTiming } = useStartOperation(core);
-  const { recordGeneration, historyView, setHistoryView, endedView, setEndedView, liveRange, setLiveRange, liveRangeSummary, setLiveRangeSummary, liveSummaryFor, setLiveSummaryFor, liveSummaryRecord, setLiveSummaryRecord, summaryPending, setSummaryPending, summaryQuery, summaryGeneration, cancelQuery, restoreSelection, openRecordInto } = useRecordViews(core);
+  const history = useRecordView(core, message => setScopeError('history', message));
+  const saved = useRecordView(core, message => setScopeError('prepare', message));
+  const { open: openHistory, clear: clearHistory } = history;
+  const { open: openEnded, clear: clearEnded, view: endedView } = saved;
   const [compareViewTab, setCompareViewTab] = useState<'table' | 'chart'>('chart');
 
   const [exitMode, setExitMode] = useState('wait');
@@ -243,12 +248,24 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const [newTest, setNewTest] = useState(false);
   const [visibleChartMetrics, setVisibleChartMetrics] = useState<string[]>([]);
   const { regression, setRegression }=compareState;
-  const endedLoaded = useRef('');
+  const savedId = !operationPreparing && !pendingStart && !newTest &&
+    s?.lifecycle === 'ended' && s.persistence === 'committed' ? s.session?.id : undefined;
+  const savedResult = useSavedResult(savedId, endedView?.detail.record.id, state.connected, openEnded);
+  const awaitingResult = page === 'prepare' && savedResult.waiting;
+
+  const filteredOut = historyState.hasActiveFilters && !historyState.filterChanging &&
+    !historyState.historyLoading && !historyState.historyError && !!history.view &&
+    !historyState.records.some(r => r.id === history.view?.detail.record.id);
+  const historyView = filteredOut || historyState.historyError ? null : history.view;
+  useEffect(() => {
+    if (filteredOut) clearHistory();
+  }, [filteredOut, clearHistory]);
 
   // U09: Auto-select 1st ended record when entering history with no selection
   const autoSelectingId = useRef<string | null>(null);
   useEffect(() => {
-    if (page !== 'history' || !state.connected || !historyState.historyLoadedOnce) return;
+    if (page !== 'history' || !state.connected || !historyState.historyLoadedOnce ||
+        historyState.historyLoading || historyState.historyError || historyState.filterChanging) return;
     const endedRecords = historyState.records.filter(
       r => r.persistence !== 'failed' && (r.lifecycle === undefined || r.lifecycle === 'ended'),
     );
@@ -261,7 +278,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       'record',
       async () => {
         try {
-          await openRecordInto('history', first.id);
+          await openHistory(first.id);
         } finally {
           autoSelectingId.current = null;
         }
@@ -272,27 +289,26 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     page,
     state.connected,
     historyState.historyLoadedOnce,
+    historyState.historyLoading,
+    historyState.historyError,
+    historyState.filterChanging,
     historyState.records,
     historyView,
     act,
-    openRecordInto,
+    openHistory,
   ]);
 
 
-  const { compareBSummary, compareBSummaryFor } = useComparisonSummary(core,compareState,setScopeError);
+  const comparisonSummary = useComparisonSummary(core, page === 'compare' ? compareState.slots.b : undefined);
   const start = async () => {
     if (startReason || !deviceTarget.expectedTarget || pendingStartRef.current) return;
     const operation = crypto.randomUUID();
     for (const timing of startTiming.current!.begin(operation, s!.core_instance_id))
       logStartTiming(timing);
-    ++recordGeneration.current.ended;
-    cancelQuery();
+    clearEnded();
+    live.reset();
     liveViewport.current={follow:true};endedViewport.current={follow:true};
     setNewTest(false);
-    setEndedView(null);
-    setLiveRange(undefined);
-    setLiveRangeSummary(null);
-    setLiveSummaryFor(undefined);
     pendingStartRef.current = operation;
     setPendingStart(operation);
     setScopeError('prepare', null);
@@ -382,15 +398,16 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       void historyState.refreshHistory();
       if (job.record_id) {
         if (historyView?.detail.record.id === job.record_id) {
-          setHistoryView(null);
+          clearHistory();
         }
         if (endedView?.detail.record.id === job.record_id) {
-          setEndedView(null);
+          clearEnded();
+          setNewTest(true);
         }
         compareState.handleDeletedRecord(job.record_id);
       }
     },
-    [historyState.refreshHistory, historyView?.detail.record.id, endedView?.detail.record.id, compareState.handleDeletedRecord],
+    [historyState.refreshHistory, historyView?.detail.record.id, endedView?.detail.record.id, clearHistory, clearEnded, compareState.handleDeletedRecord],
   );
   maintenanceCallbackRef.current = handleMaintenanceSucceeded;
 
@@ -401,7 +418,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const activeView =
     page === 'history'
       ? historyView
-      : page === 'prepare' && !newTest && s?.lifecycle === 'ended'
+      : page === 'prepare' && !newTest && !awaitingResult && s?.lifecycle === 'ended'
         ? endedView
         : null;
   const compareBDetail = compareState.slots.b?.detail ?? null;
@@ -424,11 +441,15 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       ? s?.session ?? undefined
       : undefined;
 
-  const activeAppliedRange = showingLive
-    ? liveRange
-    : page === 'compare'
-      ? compareState.slots.b?.range
-      : activeView?.appliedRange;
+  const live = useLiveAnalysis(
+    core, running && !operationPreparing ? s?.session?.id : undefined,
+    showingLive && !preparing, currentElapsedMs, message => setScopeError('prepare', message),
+  );
+  const analysis = showingLive ? live : page === 'history' ? history.analysis : saved.analysis;
+  const comparing = page === 'compare';
+  const activeAppliedRange = comparing ? compareState.slots.b?.range : analysis.range;
+  const analysisSummary = comparing ? comparisonSummary.summary : analysis.summary;
+  const summaryPending = comparing ? comparisonSummary.pending : analysis.pending;
 
   const recordId = showingLive
     ? preparing
@@ -456,10 +477,13 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
 
   const exportKey = page==='compare'?compareState.key:JSON.stringify([page,recordId,activeAppliedRange]);
   useEffect(()=>{setShowExport(false);setExportSelection({enabled:false,selectedOnly:false});},[exportKey]);
-  const beginExport = () =>
-    act('export', async () => {
+  const exportDisabled = exportPending || !!globalBusy || summaryPending || !state.connected ||
+    (compareState.comparisonExport && !compareState.ready);
+  const beginExport = () => {
+    if (exportDisabled) return;
+    return submitOnce(() => act('export', async () => {
       const exportDetail = compareState.comparisonExport ? compareBDetail : activeDetail;
-      if (!exportDetail || !state.connected || inspectorStale || summaryPending || (compareState.comparisonExport && !compareState.ready)) return;
+      if (!exportDetail) return;
       let payload: Record<string, unknown> = compareState.comparisonExport
         ? {
             ...compareState.payload,
@@ -495,7 +519,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       setShowExport(false);
       setShowJobs(true);
       setSavedMessage('正在生成报告，完成后可打开报告或所在文件夹。');
-    });
+    }));
+  };
 
   const selectedLive = operationPreparing
     ? s?.start_operation?.requested_metrics ?? selected
@@ -598,160 +623,18 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       : '正在连接采集服务';
 
   const selectRange = async (range?: TimeRange) => {
-    if (page === 'compare') {
-      compareState.setSlotChartRange('b', range);
-      return;
-    }
-    if (!recordId) return;
-    const targetScope = showingLive ? 'live' : page === 'history' ? 'history' : 'ended';
-    const current = ++summaryGeneration.current;
-    if (targetScope === 'live') setLiveRange(range);
-    else if (targetScope === 'history')
-      setHistoryView(old => (old ? { ...old, appliedRange: range } : old));
-    else setEndedView(old => (old ? { ...old, appliedRange: range } : old));
-    setSummaryPending(true);
-    if (summaryQuery.current)
-      void core.command('cancel_query', { query_id: summaryQuery.current.id }).catch(() => {});
-    const queryId = crypto.randomUUID();
-    summaryQuery.current = { id: queryId, manual: true };
-    try {
-      const result = await core.command<{ summary: Summary; query_id: string; actual_interval?: TimeRange }>(
-        'query_range_summary',
-        { record_id: recordId, ...(range ? { interval: range } : {}), query_id: queryId },
-      );
-      if (current === summaryGeneration.current) {
-        const actual = range ? result.actual_interval ?? range : undefined;
-        if (targetScope === 'live') {
-          setLiveRange(actual);
-          setLiveRangeSummary(result.summary);
-          setLiveSummaryFor(actual);
-          setLiveSummaryRecord(recordId);
-          setFetchedStable(!!actual && actual.to_ms <= currentElapsedMs - 3000);
-        } else if (targetScope === 'history') {
-          setHistoryView(old =>
-            old && old.detail.record.id === recordId
-              ? { ...old, appliedRange: actual, rangeSummary: result.summary, summaryFor: actual }
-              : old,
-          );
-        } else {
-          setEndedView(old =>
-            old && old.detail.record.id === recordId
-              ? { ...old, appliedRange: actual, rangeSummary: result.summary, summaryFor: actual }
-              : old,
-          );
-        }
-      }
-    } catch (e) {
-      if (current === summaryGeneration.current) {
-        restoreSelection(targetScope);
-        setScopeError(targetScope==='history'?'history':'prepare', errorText(e));
-      }
-    } finally {
-      if (summaryQuery.current?.id === queryId) summaryQuery.current = null;
-      if (current === summaryGeneration.current) setSummaryPending(false);
-    }
+    if (comparing) compareState.setSlotChartRange('b', range);
+    else if (showingLive) await live.select(range);
+    else await analysis.query(range);
   };
-
-  const stableSelection = !!liveRange && liveRange.to_ms <= currentElapsedMs - 3000;
-  const [fetchedStable, setFetchedStable] = useState(false);
-  const settledSummary =
-    fetchedStable &&
-    stableSelection &&
-    liveSummaryRecord === recordId &&
-    liveSummaryFor?.from_ms === liveRange?.from_ms &&
-    liveSummaryFor?.to_ms === liveRange?.to_ms;
-
-  useEffect(() => {
-    if (!showingLive || preparing || !recordId || settledSummary) return;
-    let alive = true;
-    let inFlight = false;
-    let queryId: string | undefined;
-    const refresh = async () => {
-      if (inFlight || summaryQuery.current?.manual) return;
-      inFlight = true;
-      const current = ++summaryGeneration.current;
-      queryId = crypto.randomUUID();
-      summaryQuery.current = { id: queryId, manual: false };
-      try {
-        const result = await core.command<{ summary: Summary }>('query_range_summary', {
-          record_id: recordId,
-          ...(liveRange ? { interval: liveRange } : {}),
-          query_id: queryId,
-        });
-        if (alive && current === summaryGeneration.current) {
-          setLiveRangeSummary(result.summary);
-          setLiveSummaryFor(liveRange);
-          setLiveSummaryRecord(recordId);
-          setFetchedStable(stableSelection);
-        }
-      } catch (e) {
-        if (alive && current === summaryGeneration.current) setScopeError('prepare', errorText(e));
-      } finally {
-        inFlight = false;
-        if (summaryQuery.current?.id === queryId) summaryQuery.current = null;
-      }
-    };
-    const first = setTimeout(() => void refresh(), 250);
-    const timer = setInterval(() => void refresh(), 2000);
-    return () => {
-      alive = false;
-      clearTimeout(first);
-      clearInterval(timer);
-      if (queryId) {
-        void core.command('cancel_query', { query_id: queryId }).catch(() => {});
-        if (summaryQuery.current?.id === queryId) summaryQuery.current = null;
-      }
-    };
-  }, [
-    core,
-    recordId,
-    showingLive,
-    preparing,
-    settledSummary,
-    stableSelection,
-    liveRange?.from_ms,
-    liveRange?.to_ms,
-    setScopeError,
-  ]);
-
-  useEffect(() => {
-    if (
-      !operationPreparing &&
-      !pendingStart &&
-      s?.lifecycle === 'ended' &&
-      s.persistence === 'committed' &&
-      s.session &&
-      !newTest &&
-      endedLoaded.current !== s.session.id
-    ) {
-      endedLoaded.current = s.session.id;
-      void act('saved-result', () => openRecordInto('ended', s.session!.id), 'prepare');
-    }
-  }, [s?.lifecycle, s?.persistence, s?.session?.id, newTest, operationPreparing, pendingStart, act, openRecordInto]);
-
-  const analysisSummary = showingLive
-    ? liveRangeSummary
-    : page === 'compare'
-      ? compareBSummary
-      : activeView?.rangeSummary ?? activeView?.detail.summary ?? null;
-  const activeSummaryFor = showingLive
-    ? liveSummaryFor
-    : page === 'compare'
-      ? compareBSummaryFor
-      : activeView?.summaryFor;
-  const inspectorStale = showingLive
-    ? !!liveRangeSummary &&
-      (liveSummaryRecord !== recordId || rangeText(liveSummaryFor) !== rangeText(liveRange))
-    : !!activeView?.rangeSummary &&
-      rangeText(activeView.summaryFor) !== rangeText(activeView.appliedRange);
 
   const refreshActiveDetail = async () => {
     if (page === 'history' && historyView) {
       await historyState.refreshHistory();
-      await openRecordInto('history', historyView.detail.record.id, historyView.recordPage, historyView.appliedRange);
+      await openHistory(historyView.detail.record.id, historyView.recordPage, historyView.appliedRange);
     } else if (page === 'prepare' && endedView) {
       await historyState.refreshHistory();
-      await openRecordInto('ended', endedView.detail.record.id, endedView.recordPage, endedView.appliedRange);
+      await openEnded(endedView.detail.record.id, endedView.recordPage, endedView.appliedRange);
     }
   };
 
@@ -767,7 +650,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       : selected;
   const workingLabels = showingLive ? liveLabels : activeDetail ? historyLabels : names;
 
-  const hasSidebar = page === 'prepare' || page === 'history';
+  const hasSidebar = (page === 'prepare' && !awaitingResult) || page === 'history';
   const [inspectorPrefs, setInspectorPrefs] = useState<
     Partial<Record<'prepare' | 'history' | 'compare', boolean>>
   >(() => {
@@ -791,13 +674,10 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     savePreference(`inspector-open:${page}`, next);
   };
 
-  const showPrepareGuide = page === 'prepare' && !showingLive && !showingResult && !preparing;
-  const showHistoryEmptyMain =
-    page === 'history' &&
-    !historyView &&
-    !historyState.records.length &&
-    !historyState.hasActiveFilters &&
-    (!historyState.historyLoading || historyState.historyLoadedOnce);
+  const showPrepareGuide = page === 'prepare' && !showingLive && !showingResult && !awaitingResult;
+  const showHistoryEmptyMain = page === 'history' && !historyView && !historyState.records.length &&
+    historyState.historyLoadedOnce && !historyState.historyLoading && !historyState.historyError &&
+    !historyState.hasActiveFilters && !historyState.filterChanging;
   const showCompareEmptyMain = page === 'compare' && !compareHasBoth;
 
   const shellClasses = [
@@ -1035,7 +915,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 recheckingTarget={deviceTarget.recheckingTarget}
                 selectionGeneration={deviceTarget.selectionGeneration}
                 setRetryPreparation={deviceTarget.setRetryPreparation}
-                onClearDetail={() => setEndedView(null)}
+                onClearDetail={clearEnded}
                 onPrepareError={msg => setScopeError('prepare', msg)}
                 onSelectWindow={layer =>
                   void act(
@@ -1108,12 +988,13 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 historyTotal={historyState.historyTotal}
                 historyLoading={historyState.historyLoading}
                 historyLoadedOnce={historyState.historyLoadedOnce}
+                historyError={historyState.historyError}
                 hasActiveFilters={historyState.hasActiveFilters}
                 onClearFilters={historyState.clearFilters}
                 onLoadMore={() => void historyState.loadMoreHistory()}
                 registerJob={registerJob}
                 refreshHistory={historyState.refreshHistory}
-                onSelectRecord={id => void act('record', () => openRecordInto('history', id), 'history')}
+                onSelectRecord={id => void act('record', () => openHistory(id), 'history')}
                 onReturnToLive={() => setPage('prepare')}
                 onCompareTwo={(a, b) => {
                   void compareState.selectSlot('a', a);
@@ -1196,7 +1077,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                       ? '采集准备中'
                       : showingLive
                         ? statusSession?.name
-                        : '开始一次测试'
+                        : awaitingResult ? '测试已保存' : '开始一次测试'
                     : page === 'compare'
                       ? 'A / B 对比分析'
                       : '本地测试记录'}
@@ -1205,7 +1086,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   {page === 'prepare'
                     ? showingLive
                       ? `${s?.target?.model ?? ''} · ${s?.target?.package ?? ''} · ${lifecycleText}`
-                      : readySummaryText
+                      : awaitingResult ? s?.session?.name : readySummaryText
                     : page === 'compare'
                       ? compareHasBoth
                         ? `A：${compareState.slots.a?.info?.name ?? compareState.slots.a?.recordId} → B：${compareState.slots.b?.info?.name ?? compareState.slots.b?.recordId} · 差值 B − A`
@@ -1215,7 +1096,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               </div>
             )}
 
-            {page === 'prepare' && (showingLive || !activeView) && (
+            {page === 'prepare' && !awaitingResult && (showingLive || !activeView) && (
               <time>
                 {formatDuration(
                   operationPreparing || pendingStart || showingLive ? currentElapsedMs : recordDuration,
@@ -1223,7 +1104,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               </time>
             )}
 
-            {page === 'prepare' && (showingLive || !activeView) && (
+            {page === 'prepare' && !awaitingResult && (showingLive || !activeView) && (
               <div className="capture-action-group">
                 <button
                   className="label-mark-button"
@@ -1301,7 +1182,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   setNewTest(true);
                   deviceTarget.setRetryPreparation(n => n + 1);
                   setPage('prepare');
-                  setEndedView(null);
+                  clearEnded();
                 }}
                 onExport={() => {
                   exportTriggerRef.current =
@@ -1327,8 +1208,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   act(
                     'raw',
                     () =>
-                      openRecordInto(
-                        page === 'history' ? 'history' : 'ended',
+                      (page === 'history' ? openHistory : openEnded)(
                         activeView.detail.record.id,
                         offset,
                         activeView.appliedRange,
@@ -1403,7 +1283,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
             <NoticeBanner tone="danger">
               <span>{pageError}</span>
               <div className="notice-actions">
-                {page === 'prepare' && !running && (
+                {page === 'prepare' && !running && !awaitingResult && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1425,6 +1305,12 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   关闭提示
                 </button>
               </div>
+            </NoticeBanner>
+          )}
+          {comparing && comparisonSummary.error && (
+            <NoticeBanner tone="danger">
+              <span>B 侧统计读取失败 · {comparisonSummary.error}</span>
+              <button onClick={comparisonSummary.retry}>重新计算统计</button>
             </NoticeBanner>
           )}
           {page === 'compare' && compareState.slotNotice && (
@@ -1507,8 +1393,9 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 onClearSlot={compareState.clearSlot}
                 onSwap={compareState.swapSlots}
                 onOpenInHistory={id => {
+                  if (historyState.hasActiveFilters) historyState.clearFilters();
                   setPage('history');
-                  void act('record', () => openRecordInto('history', id), 'history');
+                  void act('record', () => openHistory(id), 'history');
                 }}
                 onRangeMode={compareState.setSlotRangeMode}
                 onSelectLabel={compareState.setSlotLabel}
@@ -1584,8 +1471,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     </select>
                   </label>
                   <div className="actions">
-                    <button onClick={() => void beginExport()} disabled={!!globalBusy||summaryPending||inspectorStale||!state.connected||(compareState.comparisonExport&&!compareState.ready)}>
-                      导出 HTML 与 Excel
+                    <button onClick={() => void beginExport()} disabled={exportDisabled} aria-busy={exportPending}>
+                      {exportPending ? '正在提交导出…' : '导出 HTML 与 Excel'}
                     </button>
                   </div>
                   {savedMessage && <p role="status">{savedMessage}</p>}
@@ -1604,7 +1491,22 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
             />
             {showingLive && statusSession && s && <CaptureProgress snapshot={s} labels={names} />}
 
-            {preparing ? (
+            {awaitingResult ? (
+              <section className="prepare-empty-guide" aria-label="读取保存结果">
+                <div className="guide-card">
+                  <h3>测试已保存</h3>
+                  {savedResult.error ? (
+                    <>
+                      <p role="alert">读取结果失败 · {savedResult.error}</p>
+                      <button className="primary" disabled={!state.connected} onClick={savedResult.retry}>
+                        重新加载结果
+                      </button>
+                      <button onClick={() => setNewTest(true)}>开始新测试</button>
+                    </>
+                  ) : <p role="status">{state.connected ? '正在加载测试结果…' : '等待采集服务连接…'}</p>}
+                </div>
+              </section>
+            ) : preparing ? (
               <StartupLoading
                 progress={
                   operationPreparing
@@ -1660,7 +1562,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   <h3>还没有已保存的测试记录</h3>
                   <p className="subtle">完成一次性能测试或导入 .aprof 数据包后，即可在此回放曲线并导出报告。</p>
                   <div className="actions">
-                    {!locked && <button type="button" className="primary" onClick={() => {setEndedView(null);setNewTest(true);setPage('prepare');}}>
+                    {!locked && <button type="button" className="primary" onClick={() => {clearEnded();setNewTest(true);setPage('prepare');}}>
                       开始新测试
                     </button>}
                     <button
@@ -1677,6 +1579,22 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                       导入记录
                     </button>
                   </div>
+                </div>
+              </section>
+            ) : page === 'history' && !historyView ? (
+              <section className="prepare-empty-guide" aria-label="历史记录状态">
+                <div className="guide-card">
+                  {historyState.historyError ? (
+                    <>
+                      <h3>读取历史记录失败</h3>
+                      <p role="alert">{historyState.historyError}</p>
+                      <button className="primary" disabled={!state.connected}
+                        onClick={() => void historyState.refreshHistory()}>重新加载记录</button>
+                    </>
+                  ) : <p role="status">{!state.connected ? '等待采集服务连接…'
+                    : historyState.historyLoading || historyState.filterChanging || historyBusy === 'record'
+                      ? '正在加载记录…' : !historyState.records.length && historyState.hasActiveFilters
+                        ? '请调整筛选条件后选择记录' : '选择左侧记录查看回放与报告'}</p>}
                 </div>
               </section>
             ) : showCompareEmptyMain ? (
@@ -1720,7 +1638,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     <LiveFrameCounts
                       ids={selectedLive.filter(isToolJank)}
                       snapshot={s!}
-                      summary={!liveRange && liveSummaryRecord === recordId ? liveRangeSummary : undefined}
+                      summary={!live.range && !live.pending ? live.summary ?? undefined : undefined}
                     />
                   ) : undefined
                 }
@@ -1769,12 +1687,9 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           title={page === 'compare' ? 'B · 区间统计' : '区间统计'}
           live={showingLive}
           onCollapse={() => setPageInspectorOpen(false)}
-          onCancel={() => {
-            cancelQuery();
-            restoreSelection(showingLive ? 'live' : page === 'history' ? 'history' : 'ended');
-          }}
-          stale={inspectorStale}
-          resultRange={activeSummaryFor}
+          onCancel={comparing ? undefined : analysis.cancel}
+          emptyMessage={comparing ? comparisonSummary.error ?? compareState.slots.b?.rangeError ?? '正在读取 B 记录…' : undefined}
+          resultRange={comparing ? activeAppliedRange : analysis.summaryFor}
           summary={analysisSummary}
           pending={summaryPending}
           range={activeAppliedRange}
@@ -1829,12 +1744,13 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               )
             }
             onImported={id => {
+              if (historyState.hasActiveFilters) historyState.clearFilters();
               setPage('history');
               void act(
                 'imported',
                 async () => {
                   if(page==='history') await historyState.refreshHistory();
-                  await openRecordInto('history', id);
+                  await openHistory(id);
                 },
                 'history',
               );

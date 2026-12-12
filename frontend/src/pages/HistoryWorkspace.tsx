@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { CoreBridge } from '../bridge';
 import { relativeMilliseconds } from '../protocol';
@@ -50,6 +50,7 @@ export function HistorySidebar({
   historyTotal,
   historyLoading,
   historyLoadedOnce,
+  historyError,
   hasActiveFilters,
   onClearFilters,
   onLoadMore,
@@ -76,6 +77,7 @@ export function HistorySidebar({
   historyTotal: number;
   historyLoading: boolean;
   historyLoadedOnce: boolean;
+  historyError?: string | null;
   hasActiveFilters: boolean;
   onClearFilters: () => void;
   onLoadMore: () => void;
@@ -87,6 +89,11 @@ export function HistorySidebar({
 }) {
   const [selectCompareMode, setSelectCompareMode] = useState(false);
   const [pickedIds, setPickedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    setPickedIds(old => old.every(id => records.some(r => r.id === id))
+      ? old : old.filter(id => records.some(r => r.id === id)));
+  }, [records]);
 
   const togglePick = (id: string) => {
     setPickedIds(old => {
@@ -202,7 +209,9 @@ export function HistorySidebar({
         </section>
       )}
 
-      {historyLoading && !historyLoadedOnce ? (
+      {historyError ? (
+        <p role="status">记录列表未能加载</p>
+      ) : !historyLoadedOnce ? (
         <section className="panel history-skeleton" role="status" aria-live="polite">
           <p className="subtle">正在加载本地记录…</p>
           <div className="skeleton-row" />
