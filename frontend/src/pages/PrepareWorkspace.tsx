@@ -12,13 +12,13 @@ import type { ThresholdRule } from '../ThresholdSettings';
 import { AttachmentSettings } from '../AttachmentSettings';
 import type { AttachmentOptions } from '../AttachmentSettings';
 import { NoticeBanner } from '../components/NoticeBanner';
+import { PanelDivider } from '../components/PanelDivider';
+import { AppPicker } from '../components/AppPicker';
 import { StatusBadge } from '../ui/controls';
 import { metricUnits, savePreference } from '../workspace-model';
 import { capabilityTiming, framePreset, names, resourcePreset } from '../constants';
 
 export interface PrepareSidebarProps {
-  targetWidth: number;
-  onTargetWidth: (value: number) => void;
   core: CoreBridge;
   snapshot: Snapshot | null;
   connected: boolean;
@@ -41,8 +41,6 @@ export interface PrepareSidebarProps {
   packageName: string;
   setPackageName: Dispatch<SetStateAction<string>>;
   foregroundApps: string[];
-  appSearch: string;
-  setAppSearch: Dispatch<SetStateAction<string>>;
   recentTargets: { serial: string; package: string }[];
   includeSystem: boolean;
   setIncludeSystem: Dispatch<SetStateAction<boolean>>;
@@ -149,15 +147,12 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
   const transportLabel =
     p.serial.includes(':') || p.serial.includes('._tcp') ? 'Wi-Fi' : 'USB';
 
-  const filteredApps = p.apps.filter(
-    a =>
-      a.package === p.packageName ||
-      `${a.name} ${a.package}`.toLowerCase().includes(p.appSearch.toLowerCase()),
-  );
-  const searchHasNoMatch =
-    p.appSearch.trim().length > 0 &&
-    p.apps.filter(a => `${a.name} ${a.package}`.toLowerCase().includes(p.appSearch.toLowerCase()))
-      .length === 0;
+  const selectApp = (pkg: string) => {
+    if (pkg === p.packageName) return;
+    ++p.selectionGeneration.current;
+    p.setProcessChoice(undefined);
+    p.setPackageName(pkg);
+  };
 
   const recentForDevice = p.recentTargets.filter(t => t.serial === p.serial);
   const notRunningRecent =
@@ -196,7 +191,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
           <span className="badge available">{p.preparing ? '正在准备所选指标' : '正在采集所选指标'}</span>
         </section>
       ) : (
-        <div className="target-column">
+        <div className="target-column" id="target-column">
           <section className="panel device-panel" id="prepare-device-section">
             <div className="panel-heading compact-heading">
               <h3><span className="step">01</span>设备</h3>
@@ -314,7 +309,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                     key={t.package}
                     title={t.package}
                     disabled={!p.deviceOnline || !!p.prepareBusy || !p.apps.some(a => a.package === t.package)}
-                    onClick={() => { p.setPackageName(t.package); setRecentOpen(false); }}
+                    onClick={() => { selectApp(t.package); setRecentOpen(false); }}
                   >
                     {t.package}
                   </button>
@@ -331,64 +326,15 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                 包含系统应用
               </label>
             </div>
-            <div className="app-search-box">
-              <input
-                aria-label="查找应用"
-                value={p.appSearch}
-                onChange={e => p.setAppSearch(e.target.value)}
-                placeholder="查找应用名称或包名"
-                disabled={!p.deviceOnline || !p.apps.length}
-              />
-              {p.appSearch && (
-                <button
-                  type="button"
-                  className="search-clear-btn"
-                  aria-label="清空应用搜索"
-                  onClick={() => p.setAppSearch('')}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-            {searchHasNoMatch && (
-              <p className="subtle search-empty-row">
-                未找到匹配应用
-                <button type="button" className="text-button" onClick={() => p.setAppSearch('')}>
-                  清空搜索
-                </button>
-              </p>
-            )}
-            <label className="compact-field">
-              <span className="sr-only">被测应用</span>
-              <select
-                aria-label="被测应用"
-                value={p.packageName}
-                onChange={e => {
-                  ++p.selectionGeneration.current;
-                  p.setProcessChoice(undefined);
-                  p.setPackageName(e.target.value);
-                }}
-                disabled={!p.deviceOnline || !p.apps.length || !!p.prepareBusy}
-              >
-                <option value="">选择正在运行的应用</option>
-                {!p.deviceOnline && p.packageName && !p.apps.some(a => a.package === p.packageName) && (
-                  <option value={p.packageName}>{p.packageName} · 上次使用（离线）</option>
-                )}
-                {filteredApps.map(a => (
-                  <option key={a.package} value={a.package}>
-                    {a.name && a.name !== a.package ? `${a.name} · ` : ''}
-                    {a.package}
-                    {p.deviceOnline
-                      ? p.foregroundApps.includes(a.package)
-                        ? ' · 前台'
-                        : ''
-                      : a.package === p.packageName
-                        ? ' · 上次使用（离线）'
-                        : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <AppPicker
+              key={p.serial}
+              apps={p.apps}
+              packageName={p.packageName}
+              foreground={p.foregroundApps}
+              online={p.deviceOnline}
+              disabled={!p.deviceOnline || !p.apps.length || !!p.prepareBusy}
+              onSelect={selectApp}
+            />
             {s?.target && (
               <p className="subtle app-meta ellipsis-text" title={s.target.package}>
                 v{s.target.version_name || '未知'} · {s.target.abi || 'ABI 待确认'}
@@ -462,11 +408,9 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
           </label>
         </div>
       </section>
-          <label className="column-sizing">目标区宽度
-            <input type="range" min={290} max={480} value={p.targetWidth} onChange={e => p.onTargetWidth(Number(e.target.value))} />
-          </label>
         </div>
       )}
+      {!p.locked && <PanelDivider panel="target" controls="target-column" />}
 
       <section className="panel capture-panel" id="prepare-metrics-section">
         <div className="panel-heading compact-heading">

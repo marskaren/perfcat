@@ -6,11 +6,11 @@ import type {RecordInfo,Session} from './protocol';
 import type {TimeRange} from './workspace-model';
 
 interface AttachmentSummary {enabled:boolean;config?:{screenshots:string;logs:string};counts?:Record<string,number>;files?:{kind:string}[];events?:{code:string;reason:string}[]}
-export function EvidenceDock({core,record,liveSession,origin,range,onRange,onError}:{core:CoreBridge;record?:RecordInfo;liveSession?:Session|null;origin:string;range?:TimeRange;onRange:(range:TimeRange)=>void;onError:(text:string)=>void}){
- const [tab,setTab]=useState<string|null>(null),[listing,setListing]=useState<AttachmentSummary|null>(null);
+export function EvidenceDock({core,record,liveSession,origin,range,onRange,onError,tab,setTab}:{core:CoreBridge;record?:RecordInfo;liveSession?:Session|null;origin:string;range?:TimeRange;onRange:(range:TimeRange)=>void;onError:(text:string)=>void;tab:string|null;setTab:(tab:string|null)=>void}){
+ const [listing,setListing]=useState<AttachmentSummary|null>(null);
  const id=record?.id??liveSession?.id;const errorRef=useRef(onError);errorRef.current=onError;
  const config=liveSession?.attachment_config??record?.attachment_config;
- useEffect(()=>{setTab(null);setListing(null);},[id]);
+ useEffect(()=>{setListing(null);},[id]);
  useEffect(()=>{
   if(!id||(config?.screenshots==='off'&&config.logs==='off'))return;
   let alive=true,loading=false;

@@ -3,7 +3,7 @@ import { useStartOperation } from './hooks/useStartOperation';
 import { useBackgroundJobs } from './hooks/useBackgroundJobs';
 import { useCaptureDraft } from './hooks/useCaptureDraft';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { CSSProperties } from 'react';
+import { PanelDivider } from './components/PanelDivider';
 import { bridge, errorText } from './bridge';
 import type { CoreBridge } from './bridge';
 import { active } from './protocol';
@@ -244,11 +244,14 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   ]);
 
   const [expandedReplay, setExpandedReplay] = useState(false);
-  const [listHeight, setListHeight] = useState(() => preference('history-height', 240));
-  const [targetWidth, setTargetWidth] = useState(() => preference('target-width', 370));
+  const [attachmentTab, setAttachmentTab] = useState<string | null>(null);
+  const [shortReplay, setShortReplay] = useState(() => window.innerHeight < 840);
   const [compact, setCompact] = useState(() => window.innerWidth < 1200 || window.innerHeight < 650);
   useEffect(() => {
-    const resize = () => setCompact(window.innerWidth < 1200 || window.innerHeight < 650);
+    const resize = () => {
+      setCompact(window.innerWidth < 1200 || window.innerHeight < 650);
+      setShortReplay(window.innerHeight < 840);
+    };
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
@@ -686,7 +689,9 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     historyState.historyLoadedOnce && !historyState.historyLoading && !historyState.historyError &&
     !historyState.hasActiveFilters && !historyState.filterChanging;
   const showCompareEmptyMain = page === 'compare' && (!compareHasBoth || !compareState.slots.a?.detail || !compareBDetail);
-  const showList = page === 'history' && !(expandedReplay && historyView);
+  useEffect(() => setAttachmentTab(null), [page, recordId]);
+  const autoExpandReplay = shortReplay && !!attachmentTab;
+  const showList = page === 'history' && !((expandedReplay || autoExpandReplay) && historyView);
   useEffect(() => {
     if (!historyView || page !== 'history') setExpandedReplay(false);
   }, [historyView?.detail.record.id, page]);
@@ -752,7 +757,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const exportTargetDetail = compareState.comparisonExport ? compareBDetail : activeDetail;
 
   return (
-    <div className={shellClasses} style={{ '--list-height': listHeight + 'px', '--target-width': targetWidth + 'px' } as CSSProperties}>
+    <div className={shellClasses}>
       {state.closeRequested && (
         <div className="modal-backdrop">
           <section
@@ -872,7 +877,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       />
 
       {page === 'history' && (
-        <aside className="record-browser" aria-label="本地记录" hidden={!showList}>
+        <aside id="record-browser" className="record-browser" aria-label="本地记录" hidden={!showList}>
           <div className="library-heading">
             <h2>测试记录</h2>
                 <FloatingPanel
@@ -932,14 +937,9 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   setPage('compare');
                 }}
               />
-          <input type="range" aria-label="调整记录列表高度" min={160} max={420}
-            className="list-height" value={listHeight}
-            onChange={e => {
-              setListHeight(Number(e.target.value));
-              savePreference('history-height', Number(e.target.value));
-            }} />
         </aside>
       )}
+      {showList && <PanelDivider panel="history" controls="record-browser" />}
 
       {editingLabel && canEditLabel && editingLabel.recordId === recordId && (
         <LabelEditor
@@ -999,8 +999,11 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
             )}
 
             {page === 'history' && activeView && (
-              <button type="button" aria-expanded={expandedReplay} onClick={() => setExpandedReplay(!expandedReplay)}>
-                {expandedReplay ? '返回列表' : '放大回放'}
+              <button type="button" aria-expanded={!showList} onClick={() => {
+                if (autoExpandReplay) setAttachmentTab(null);
+                setExpandedReplay(showList);
+              }}>
+                {showList ? '放大回放' : '返回列表'}
               </button>
             )}
             {page === 'prepare' && (showingLive || showingResult) && (
@@ -1479,8 +1482,6 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 packageName={deviceTarget.packageName}
                 setPackageName={deviceTarget.setPackageName}
                 foregroundApps={deviceTarget.foregroundApps}
-                appSearch={deviceTarget.appSearch}
-                setAppSearch={deviceTarget.setAppSearch}
                 recentTargets={deviceTarget.recentTargets}
                 includeSystem={deviceTarget.includeSystem}
                 setIncludeSystem={deviceTarget.setIncludeSystem}
@@ -1543,8 +1544,6 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 setFpsLow={setFpsLow}
                 shortcutsEnabled={shortcutsEnabled}
                 setShortcutsEnabled={setShortcutsEnabled}
-                targetWidth={targetWidth}
-                onTargetWidth={width => { setTargetWidth(width); savePreference('target-width', width); }}
               />
               </section>
             ) : showHistoryEmptyMain ? (
@@ -1634,6 +1633,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   page === 'compare' && compareState.slots.a?.recordId
                     ? {
                         recordId: compareState.slots.a.recordId,
+                        durationMs: recordDurationMs(compareState.slots.a.detail?.record),
                         ...(compareState.slots.a.range ? { range: compareState.slots.a.range } : {}),
                       }
                     : undefined
@@ -1643,6 +1643,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
 
             {page !== 'compare' && (
               <EvidenceDock
+                tab={attachmentTab}
+                setTab={setAttachmentTab}
                 core={core}
                 record={showingResult ? activeDetail?.record : undefined}
                 liveSession={showingLive ? statusSession : undefined}

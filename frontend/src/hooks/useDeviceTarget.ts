@@ -26,7 +26,6 @@ export function useDeviceTarget({
   const [apps, setApps] = useState<AppInfo[]>([]);
   const [packageName, setPackageName] = useState('');
   const [foregroundApps, setForegroundApps] = useState<string[]>([]);
-  const [appSearch, setAppSearch] = useState('');
   const [recentTargets, setRecentTargets] = useState<{ serial: string; package: string }[]>(() =>
     preference('recent-targets', []),
   );
@@ -304,8 +303,6 @@ export function useDeviceTarget({
     packageName,
     setPackageName,
     foregroundApps,
-    appSearch,
-    setAppSearch,
     recentTargets,
     recordRecentTarget,confirmed,confirm,expectedTarget,
     includeSystem,
