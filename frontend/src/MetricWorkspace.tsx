@@ -91,7 +91,8 @@ export function MetricWorkspace({
   const timeline = useTimeline({
     core, scope, recordId, metrics: queried, metadataRevision, onError,
     range: recordWindow(b, visibleRange),
-    refresh: live ? JSON.stringify([Math.floor(durationMs / 1000), view, follow]) : undefined,
+    viewKey: live ? JSON.stringify([view, follow]) : undefined,
+    refresh: live ? String(Math.floor(durationMs / 1000)) : undefined,
   });
   const baseline = useTimeline({
     core, scope, recordId: compare?.recordId, metrics: visible, onError,

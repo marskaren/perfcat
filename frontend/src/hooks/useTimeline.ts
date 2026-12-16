@@ -8,6 +8,7 @@ interface TimelineRequest {
   range?: TimeRange;
   metrics: string[];
   scope?: string;
+  viewKey?: string;
   refresh?: string;
   metadataRevision?: string;
   overview?: boolean;
@@ -17,19 +18,35 @@ interface TimelineRequest {
 // Keep the last projection while zooming within the same record. A different
 // alignment or a window entirely outside this side must not show stale data.
 export function useTimeline({
-  core, recordId, range, metrics, scope, refresh, metadataRevision, overview, onError,
+  core, recordId, range, metrics, scope, viewKey, refresh, metadataRevision, overview, onError,
 }: TimelineRequest) {
-  const [result, setResult] = useState<{ scope?: string; data: Timeline }>();
+  const [result, setResult] = useState<{ core: CoreBridge; source: string; data: Timeline }>();
+  const queue = useRef<{ running: boolean; next?: () => void }>({ running: false });
+  const schedule = useRef<((nextRange: TimeRange) => void) | null>(null);
   const latestError = useRef(onError);
   latestError.current = onError;
-  const key = metrics.join('|');
+  const live = refresh !== undefined;
+  // A new data source also invalidates the last completed projection.
+  const source = JSON.stringify([recordId, scope, metrics, metadataRevision, overview, live]);
   const enabled = !!recordId && !!range && range.to_ms > range.from_ms;
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
     let pending: string | undefined;
-    const timer = setTimeout(async () => {
-      // Core accepts 16 curves per query. Keep one request in flight per view.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let latestRange = range;
+    const slot = queue.current;
+    const run = async () => {
+      timer = undefined;
+      // Core cancellation is cooperative. Even a replacement view waits for
+      // the previous command to settle, keeping only the newest request.
+      if (slot.running) {
+        slot.next = run;
+        return;
+      }
+      slot.running = true;
+      // Pin the range for the entire projection, including later batches.
+      const queryRange = latestRange;
       const batchSize = 16;
       const maxPoints = overview ? 200 : Math.min(1000, Math.floor(10000 / Math.max(1, metrics.length)));
       let combined: Timeline | undefined;
@@ -38,7 +55,7 @@ export function useTimeline({
         for (let i = 0; i === 0 || i < metrics.length; i += batchSize) {
           pending = crypto.randomUUID();
           const data = await core.command<Timeline>('query_timeline', {
-            record_id: recordId, ...range, metric_ids: metrics.slice(i, i + batchSize), max_points: maxPoints,
+            record_id: recordId, ...queryRange, metric_ids: metrics.slice(i, i + batchSize), max_points: maxPoints,
             ...(!overview && { pixel_width: 1200 }), query_id: pending,
           });
           pending = undefined;
@@ -49,21 +66,36 @@ export function useTimeline({
             gaps: [...(combined.gaps ?? []), ...(data.gaps ?? [])],
           } : data;
         }
-        if (combined) setResult({ scope, data: combined });
+        if (combined) setResult({ core, source, data: combined });
       } catch (error) {
         if (alive) latestError.current?.(errorText(error));
       } finally {
         pending = undefined;
+        slot.running = false;
+        const next = slot.next;
+        slot.next = undefined;
+        next?.();
       }
-    }, overview ? 500 : 180);
+    };
+    schedule.current = nextRange => {
+      latestRange = nextRange;
+      if (timer === undefined && !slot.next) timer = setTimeout(run, overview ? 500 : 180);
+    };
+    schedule.current(range);
     return () => {
       alive = false;
+      schedule.current = null;
+      slot.next = undefined;
       clearTimeout(timer);
       if (pending) void core.command('cancel_query', { query_id: pending }).catch(() => {});
     };
-    // Live snapshots have a per-second refresh token; including every change
-    // of elapsed time here would continually postpone the debounced query.
-  }, [core, recordId, scope, key, enabled, refresh, metadataRevision, overview,
-      refresh === undefined ? range?.from_ms : undefined, refresh === undefined ? range?.to_ms : undefined]);
-  return enabled && result?.scope === scope ? result?.data : undefined;
+  }, [core, source, viewKey, enabled, live ? undefined : range?.from_ms, live ? undefined : range?.to_ms]);
+
+  // A clock tick updates the next window without invalidating the current
+  // projection. Sub-second snapshots alone must not trigger another query.
+  useEffect(() => {
+    if (refresh !== undefined && range) schedule.current?.(range);
+  }, [refresh]);
+
+  return enabled && result?.core === core && result.source === source ? result.data : undefined;
 }
