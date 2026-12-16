@@ -103,20 +103,28 @@
 .target-column .compact-field{margin:8px 0}
 .prepare-layout .capture-panel{min-height:0;min-width:0;padding:18px 0 8px;display:flex;flex-direction:column;gap:8px;overflow:auto}
 .prepare-layout .presets{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 4px}
-.prepare-layout .presets .probe-btn{margin-left:auto}
 .prepare-layout .capability-list{overflow:auto;min-height:100px;flex:1;display:block;scrollbar-gutter:stable}
-.prepare-layout .capability,.metric-columns{
-  display:grid;grid-template-columns:20px minmax(120px,1.1fr) minmax(52px,.42fr) minmax(120px,1.4fr) minmax(94px,.65fr);
+.prepare-layout .capability{
+  display:grid;grid-template-columns:20px minmax(0,1fr) auto;
   align-items:center;gap:8px;padding:7px 4px;min-height:42px;border:0;border-bottom:1px solid var(--line);
   background:none;line-height:1.4;margin:0;color:var(--ink);font-size:13px
 }
-.metric-columns{color:var(--muted);font-size:12px;min-height:30px}
-.metric-columns span:first-child{grid-column:1/3}
 .prepare-layout .capability:hover{background:var(--rest)}
-.prepare-layout .capability b{font-size:13px;font-weight:500}
-.prepare-layout .capability>div{min-width:0;overflow-wrap:anywhere}
-.prepare-layout .metric-reason small,.metric-unit{color:var(--muted);font-size:12px;display:inline}
-.prepare-layout .capability .badge{background:none;border:0;justify-self:start;white-space:normal}
+.prepare-layout .capability b{font-size:13px;font-weight:500;overflow-wrap:anywhere}
+.prepare-layout .metric-unit{color:var(--muted);font-size:12px}
+.more-metrics>summary{
+  display:grid;grid-template-columns:20px auto 1fr;align-items:center;gap:8px;
+  min-height:42px;padding:7px 4px;list-style:none;color:var(--blue)
+}
+.more-metrics>summary::before{
+  content:"";justify-self:center;width:7px;height:7px;
+  border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)
+}
+.more-metrics[open]>summary::before{transform:translateY(-2px) rotate(45deg)}
+.more-metrics>summary small{font-size:12px;font-weight:400}
+.more-metrics>summary:hover{background:var(--rest)}
+.more-metrics>summary:active{background:var(--press)}
+.prepare-layout .more-metrics>summary:focus-visible{outline-offset:-2px}
 .setup-actions{display:flex;align-items:center;gap:var(--gap);flex-wrap:wrap;padding:12px 2px;border-top:1px solid var(--line)}
 .setup-actions .inline-choice{margin-right:auto;display:flex;align-items:center;gap:8px}
 body .floating-panel{background:var(--surface);color:var(--ink);border:1px solid var(--stroke);border-radius:16px;box-shadow:0 10px 28px #0005}

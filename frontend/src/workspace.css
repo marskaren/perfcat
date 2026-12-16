@@ -87,7 +87,6 @@
 .wireless-feedback[role=alert]{color:var(--error)}
 .app-meta,.app-not-running{margin:4px 0 2px}
 .app-not-running{color:var(--warning)}
-.probe-btn{margin-left:auto;display:inline-flex;align-items:center;gap:5px}
 .inline-spinner{width:11px;height:11px;border:2px solid var(--stroke);border-top-color:var(--blue);border-radius:50%;display:inline-block;animation:perfcat-spin .8s linear infinite}
 @keyframes perfcat-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.inline-spinner{animation:none}}
@@ -101,7 +100,6 @@
 .badge-helper{color:var(--warning);background:var(--selected)}
 .badge-unsupported{color:var(--error);background:var(--surface)}
 .badge-error{color:var(--warning);background:var(--selected)}
-.inline-helper-link{padding:2px 0 !important;font-size:11px !important;display:inline-block;margin-top:2px}
 .battery-api-control{border:0;padding:0;margin:8px 0}
 .battery-api-control legend{font-size:12px;font-weight:600;color:var(--ink);margin-bottom:6px;padding:0}
 .advanced-options{border-top:1px solid var(--line);padding:10px 2px}
@@ -210,7 +208,7 @@
 .subplot-legend-item{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .legend-swatch{display:inline-block;width:9px;height:9px;border-radius:2px;flex-shrink:0}
 .chart-drag-label{position:absolute;top:4px;left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--blue);color:var(--ink);font-size:11px;font-family:Consolas,monospace;padding:2px 7px;border-radius:4px;box-shadow:0 2px 8px #26384e30}
-.live-readouts{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;max-width:340px;overflow:hidden}
+.live-readouts{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:100%}
 .live-readout-pill{display:inline-flex;align-items:baseline;gap:4px;padding:3px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--stroke);font-size:11px;white-space:nowrap}
 .live-readout-pill small{color:var(--muted);font-size:10px;max-width:72px;overflow:hidden;text-overflow:ellipsis}
 .live-readout-pill b{font-family:Consolas,'Microsoft YaHei UI',monospace;color:var(--ink);font-size:12px}

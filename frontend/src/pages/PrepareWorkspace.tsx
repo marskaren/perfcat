@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { FloatingPanel } from '../FloatingPanel';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { CoreBridge } from '../bridge';
-import type { AppInfo, Capability, Device, ProcessCandidate, Session, Snapshot } from '../protocol';
+import type { AppInfo, Device, ProcessCandidate, Session, Snapshot } from '../protocol';
 import { BatteryApiControl } from '../BatteryApiControl';
 import { WirelessConnection } from '../WirelessConnection';
 import { WindowSelection } from '../WindowSelection';
@@ -13,9 +13,36 @@ import type { AttachmentOptions } from '../AttachmentSettings';
 import { NoticeBanner } from '../components/NoticeBanner';
 import { PanelDivider } from '../components/PanelDivider';
 import { AppPicker } from '../components/AppPicker';
-import { StatusBadge } from '../ui/controls';
-import { metricUnits, savePreference } from '../workspace-model';
-import { capabilityTiming, framePreset, names, resourcePreset } from '../constants';
+import { savePreference } from '../workspace-model';
+import { framePreset, names, resourcePreset } from '../constants';
+
+type MetricLabels = Record<string, [label: string, unit: string]>;
+const primaryMetrics: MetricLabels = {
+  fps: ['画面帧率', 'FPS'],
+  frame_interval: ['两帧间隔', 'ms'],
+  app_rss: ['应用占用内存', 'MiB'],
+  battery: ['电池电量、温度和充电状态', '% / °C'],
+  battery_current: ['电池电流', 'mA'],
+  system_network: ['手机上传和下载速度', 'B/s'],
+};
+export const prepareMetrics: MetricLabels = {
+  ...primaryMetrics,
+  slow_frames: ['慢帧次数', '次'],
+  tool_jank: ['卡顿次数', '次'],
+  tool_big_jank: ['严重卡顿次数', '次'],
+  app_cpu: ['应用 CPU 占用率', '%'],
+  system_cpu: ['手机 CPU 使用率', '%'],
+  app_cpu_normalized: ['应用占整机 CPU 的比例', '%'],
+  app_pss: ['应用分摊内存', 'MiB'],
+  long_frames: ['帧间隔超过 100 毫秒的次数', '次'],
+  system_jank: ['系统判定的卡顿次数', '次'],
+  battery_voltage: ['电池电压', 'V'],
+  battery_power: ['电池功率', 'mW'],
+  battery_charge: ['累计耗电量', 'mAh'],
+  battery_energy: ['累计能耗', 'mWh'],
+  thermal: ['手机温度和温控等级', '°C / 等级'],
+  cpu_frequency: ['CPU 各核心频率和状态', 'MHz'],
+};
 
 export interface PrepareSidebarProps {
   core: CoreBridge;
@@ -50,12 +77,9 @@ export interface PrepareSidebarProps {
   selectionGeneration: MutableRefObject<number>;
   onClearDetail: () => void;
   onSelectWindow: (layer: string) => void;
-  onProbe: () => void;
   selected: string[];
   setSelected: Dispatch<SetStateAction<string[]>>;
   selectedLive: string[];
-  capMap: Map<string, Capability>;
-  unavailable: string[];
   strictStart: boolean;
   setStrictStart: Dispatch<SetStateAction<boolean>>;
   samplePeriod: number;
@@ -81,31 +105,6 @@ export interface PrepareSidebarProps {
   setShortcutsEnabled: (enabled: boolean) => void;
 }
 
-function capabilityBadge(
-  c: Capability | undefined,
-  inactive: boolean,
-  checked: boolean,
-  verifying: boolean,
-): { tone: string; icon: string; label: string; title?: string } {
-  if (inactive) return { tone: 'neutral', icon: '—', label: '未启用' };
-  if (c?.state === 'checking') return { tone: 'checking', icon: '●', label: '检查中' };
-  if (c?.available) return { tone: 'supported', icon: '✓', label: '可用' };
-  if (c?.reason_code === 'battery_helper_missing')
-    return { tone: 'helper', icon: '▲', label: '需辅助 APK', title: c.reason };
-  if (c?.state === 'unsupported') return { tone: 'unsupported', icon: '✕', label: '不支持', title: c.reason };
-  if (c?.state === 'transient_error')
-    return { tone: 'error', icon: '!', label: '检查失败', title: c.reason };
-  if (verifying) return { tone: 'unknown', icon: '…', label: '核实中' };
-  if (checked)
-    return {
-      tone: 'deferred',
-      icon: '○',
-      label: '开始时检查',
-      title: '点击开始测试会按需检查所选指标',
-    };
-  return { tone: 'unknown', icon: '○', label: '未检查' };
-}
-
 export function PrepareSidebar(p: PrepareSidebarProps) {
   const s = p.snapshot;
   const enumerationFailed = p.connected && !!p.lastDevicesCheck?.error;
@@ -123,24 +122,6 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
 
   const [recentOpen, setRecentOpen] = useState(false);
   const [wifiOpen, setWifiOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-
-  const openBatteryHelper = () => {
-    setAdvancedOpen(true);
-    requestAnimationFrame(() => {
-      const el = document.getElementById('battery-api-control');
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      const btn = el?.querySelector<HTMLElement>('button');
-      btn?.focus();
-    });
-  };
-
-  const hasCheckedCapabilities = (s?.capabilities ?? []).some(
-    c => c.available || (c.state && c.state !== 'unknown'),
-  );
-  const verifyingTarget =
-    p.recheckingTarget || (p.deviceOnline && !!p.packageName && !s?.target);
-
   const transportLabel =
     p.serial.includes(':') || p.serial.includes('._tcp') ? 'Wi-Fi' : 'USB';
 
@@ -164,14 +145,32 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
     s.frame_target.mode === 'automatic' &&
     !s.frame_target.active_layer &&
     eligibleWindows > 1;
-  const batteryHelperNeeded = p.selected.some(
-    id => p.capMap.get(id)?.reason_code === 'battery_helper_missing',
-  );
-  const advancedWarning = windowNeedsManual
-    ? '需选窗口'
-    : batteryHelperNeeded
-      ? '需辅助 APK'
-      : '';
+  const capMap = new Map((s?.capabilities ?? []).map(c => [c.id, c]));
+  const selected = p.locked ? p.selectedLive : p.selected;
+  const moreIds = [...new Set([...Object.keys(prepareMetrics), ...capMap.keys()])]
+    .filter(id => !Object.hasOwn(primaryMetrics, id));
+  const selectedMore = moreIds.filter(id => selected.includes(id));
+
+  function renderMetric(id: string) {
+    const c = capMap.get(id);
+    const [label, unit] = prepareMetrics[id] ?? [c?.name || names[id] || id, '—'];
+    const isChecked = selected.includes(id);
+    return (
+      <label key={id} className="capability">
+        <input
+          type="checkbox"
+          checked={isChecked}
+          onChange={e =>
+            p.setSelected(old =>
+              e.target.checked ? [...old, id] : old.filter(x => x !== id),
+            )
+          }
+        />
+        <b>{label}</b>
+        <span className="metric-unit">{c?.unit || unit}</span>
+      </label>
+    );
+  }
 
   return (
     <fieldset disabled={p.locked} className="target-fields">
@@ -407,7 +406,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
       <section className="panel capture-panel" id="prepare-metrics-section">
         <div className="panel-heading compact-heading">
           <h3><span className="step">04</span>本次采集指标</h3>
-          <span className="subtle">已选择 {(p.locked ? p.selectedLive : p.selected).length} 项</span>
+          <span className="subtle">已选择 {selected.length} 项</span>
         </div>
         <div className="presets">
           <button
@@ -422,103 +421,20 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
           >
             仅资源测试
           </button>
-          {!p.locked && !!s?.capabilities.length && p.unavailable.length > 0 && (
-            <button type="button" className="text-button" onClick={() => p.setSelected(old => old.filter(id => !p.unavailable.includes(id)))}>
-              移除不支持项
-            </button>
-          )}
-          {!p.locked &&
-            p.serial &&
-            (p.prepareBusy === 'apps' || p.prepareBusy === 'probe' ? (
-              <button type="button" disabled className="probe-btn">
-                <span className="inline-spinner" aria-hidden="true" />
-                检查中…
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="probe-btn"
-                title={!hasCheckedCapabilities ? '无需等待全量检查即可开始' : undefined}
-                onClick={p.onProbe}
-                disabled={!p.deviceOnline || !!p.prepareBusy}
-              >
-                {hasCheckedCapabilities ? '重新检查能力' : '预先检查全部能力'}
-              </button>
-            ))}
         </div>
-        <div className="metric-columns" aria-hidden="true"><span>指标名称</span><span>单位</span><span>采集条件 / 原因</span><span>能力</span></div>
         <div className="capability-list">
-          {Array.from(
-            new Set([
-              ...framePreset,
-              'app_cpu_normalized',
-              'app_pss',
-              ...(s?.capabilities ?? []).map(c => c.id),
-            ]),
-          )
-            .filter(id => !p.locked || p.selectedLive.includes(id))
-            .map(id => {
-              const c = p.capMap.get(id);
-              const isChecked = (p.locked ? p.selectedLive : p.selected).includes(id);
-              const inactive =
-                p.locked && !!p.statusSession && s?.metrics[id]?.health === 'not_applicable';
-              const detailText = inactive
-                ? s?.metrics[id]?.reason
-                : c
-                  ? c.available
-                    ? capabilityTiming(
-                        id,
-                        c.period_ms === 1000
-                          ? p.locked
-                            ? s?.session?.sample_period_ms ?? 1000
-                            : p.samplePeriod
-                          : c.period_ms,
-                        c.unit,
-                      )
-                    : c.state !== 'unknown'
-                      ? c.reason
-                      : ''
-                  : '';
-              const badge = capabilityBadge(c, inactive, isChecked, verifyingTarget);
-              return (
-                <label key={id} className={`capability ${c?.available ? '' : 'unavailable'}`}>
-                  <input
-                    type="checkbox"
-                    checked={isChecked}
-                    onChange={e =>
-                      p.setSelected(old =>
-                        e.target.checked ? [...old, id] : old.filter(x => x !== id),
-                      )
-                    }
-                  />
-                  <div>
-                    <b>{c?.name || names[id] || id}</b>
-                  </div>
-                  <span className="metric-unit">{c?.unit || metricUnits[id] || '—'}</span>
-                  <div className="metric-reason">
-                    <small title={c?.available ? detailText : undefined}>
-                      {c?.available && id === 'fps' ? '逐帧呈现时间戳' : detailText || '—'}
-                    </small>
-                    {!p.locked && p.serial && c?.reason_code === 'battery_helper_missing' && (
-                      <button
-                        type="button"
-                        className="text-button inline-helper-link"
-                        onClick={e => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openBatteryHelper();
-                        }}
-                      >
-                        安装辅助 APK
-                      </button>
-                    )}
-                  </div>
-                  <StatusBadge tone={badge.tone} icon={badge.icon} title={badge.title}>
-                    {badge.label}
-                  </StatusBadge>
-                </label>
-              );
-            })}
+          {p.locked ? selected.map(renderMetric) : (
+            <>
+              {Object.keys(primaryMetrics).map(renderMetric)}
+              <details className="more-metrics">
+                <summary>
+                  <span>更多参数</span>
+                  {selectedMore.length > 0 && <small>已选 {selectedMore.length} 项</small>}
+                </summary>
+                {moreIds.map(renderMetric)}
+              </details>
+            </>
+          )}
         </div>
       </section>
 
@@ -588,8 +504,8 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
             onChange={p.setAttachmentOptions}
           />
         </FloatingPanel>
-        <FloatingPanel label="窗口、辅助工具与快捷键" trigger={advancedWarning || '更多设置'}
-          className="advanced-options" open={advancedOpen} onOpenChange={setAdvancedOpen}>
+        <FloatingPanel label="窗口、辅助工具与快捷键" trigger={windowNeedsManual ? '需选窗口' : '更多设置'}
+          className="advanced-options">
           <div className="advanced-options-body">
           {p.serial && p.deviceOnline && s?.target && (
             <WindowSelection

@@ -26,6 +26,8 @@ const countFields: Record<string, string> = {
   jank_count: '系统 Jank 次数',
   jank_ratio: '系统 Jank 占比 %',
 };
+const statisticFields = Object.entries({ ...statisticLabels, ...countFields });
+const frameCounts = new Set(['slow_frames', 'long_frames', 'system_jank', 'tool_jank', 'tool_big_jank']);
 
 export function RangeInspector({
   summary,
@@ -53,9 +55,20 @@ export function RangeInspector({
   emptyMessage?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const hasMore = summary && Object.values(summary.metrics).some(m =>
-    !m.parent_metric_id && [...Object.keys(statisticLabels), ...Object.keys(countFields)].some(key => !primary.has(key) && Object.hasOwn(m,key))
-  );
+  const groups = Object.entries(summary?.metrics ?? {}).flatMap(([id, m]) => {
+    if (!live && m.parent_metric_id) return [];
+    const countedFrame = frameCounts.has(id);
+    const unavailableCount = countedFrame && m.count === 0;
+    const fields = statisticFields.filter(([key]) =>
+      Object.hasOwn(m, key) &&
+      !((m.observed_total !== undefined || countedFrame) && ['mean', 'max'].includes(key)) &&
+      (!live || Number.isFinite(m[key as keyof typeof m])),
+    );
+    // A group can have valid child readings but no aggregate, e.g. battery level and temperature.
+    if (live && (unavailableCount || !fields.some(([key]) => primary.has(key)))) return [];
+    return [{id, m, fields, unavailableCount}];
+  });
+  const hasMore = groups.some(({fields}) => fields.some(([key]) => !primary.has(key)));
   const emptyIdle = !summary && !pending && !live;
   const status = pending
     ? summary
@@ -104,22 +117,7 @@ export function RangeInspector({
               已统计至 {((summary.confirmed_through_ms ?? 0) / 1000).toFixed(1)} 秒，后续数据到达后更新。
             </p>
           )}
-          {Object.entries(summary.metrics)
-            .filter(([, m]) => !m.parent_metric_id)
-            .map(([id, m]) => {
-              const countedFrame = [
-                'slow_frames',
-                'long_frames',
-                'system_jank',
-                'tool_jank',
-                'tool_big_jank',
-              ].includes(id);
-              const unavailableCount = countedFrame && m.count === 0;
-              const fields = Object.entries({ ...statisticLabels, ...countFields }).filter(
-                ([key]) =>
-                  Object.hasOwn(m, key) &&
-                  !((m.observed_total !== undefined || countedFrame) && ['mean', 'max'].includes(key)),
-              );
+          {groups.map(({id, m, fields, unavailableCount}) => {
               const rows = (entries: typeof fields) =>
                 entries.map(([key, label]) => {
                   const value = (m as unknown as Record<string, unknown>)[key];
@@ -149,9 +147,9 @@ export function RangeInspector({
                 });
               return (
                 <section className="stat-group" key={id}>
-                  <h3>{labels[id] ?? id}</h3>
+                  <h3>{m.label || labels[id] || id}</h3>
                   {!unavailableCount && rows(fields.filter(([key]) => primary.has(key)))}
-                  {!unavailableCount && (
+                  {!unavailableCount && (!live || m.coverage != null) && (
                     <div className="stat-row">
                       <span>有效数据覆盖率</span>
                       <b>{m.coverage == null ? '—' : m.coverage.toFixed(1) + '%'}</b>

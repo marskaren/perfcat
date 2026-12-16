@@ -46,7 +46,7 @@ import { JobDrawer } from './layout/JobDrawer';
 import { useDeviceTarget } from './hooks/useDeviceTarget';
 import { useHistoryRecords } from './hooks/useHistoryRecords';
 import { recordDurationMs, useCompareSlots } from './hooks/useCompareSlots';
-import { PrepareSidebar } from './pages/PrepareWorkspace';
+import { PrepareSidebar, prepareMetrics } from './pages/PrepareWorkspace';
 import { HistorySidebar } from './pages/HistoryWorkspace';
 import { CompareWorkspace } from './pages/CompareWorkspace';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
@@ -192,8 +192,6 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       setScopeError('prepare', op.reason ?? '启动失败');
   }, [s?.start_operation?.start_operation_id, s?.start_operation?.status, setScopeError]);
 
-  const capMap = useMemo(() => new Map((s?.capabilities ?? []).map(c => [c.id, c])), [s?.capabilities]);
-  const unavailable = selected.filter(id => capMap.get(id)?.state === 'unsupported');
   const startReason = !state.connected
     ? '采集服务尚未连接'
     : !deviceTarget.serial || !deviceTarget.packageName
@@ -204,28 +202,15 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           ? '请等待目标核实或选择应用实例'
           : !deviceTarget.confirmed ? '请等待当前目标核实成功' : !selected.length
             ? '至少选择一项采集指标'
-            : unavailable.length === selected.length
-              ? '所选项均不支持，请改选或重新检查'
-              : targetFps.trim() && !(Number(targetFps) > 0 && Number(targetFps) <= 480)
-                ? '目标帧率应大于 0 且不超过 480'
-                : (strictStart || selected.length === 1) &&
-                    selected.includes('slow_frames') &&
-                    (!targetFps.trim() || expectation === 'on_demand')
-                  ? '工具慢帧需要目标帧率，且画面更新预期不能为按需更新'
-                  : !s?.allowed_actions.start?.enabled
-                    ? s?.allowed_actions.start?.reason || '准备条件尚未满足'
-                    : '';
-  const failedChecks = selected.filter(id => capMap.get(id)?.state === 'transient_error').length;
-  const startHint = (() => {
-    if (startReason) return '';
-    const exceptions = [
-      unavailable.length ? `${unavailable.length} 项不支持` : '',
-      failedChecks ? `${failedChecks} 项待复查` : '',
-    ].filter(Boolean).join('，');
-    if (strictStart) return [exceptions, '开始时复查，全部就绪后计时'].filter(Boolean).join(' · ');
-    if (unavailable.length) return `${exceptions} · 先采可用项，保留缺失原因`;
-    return failedChecks ? `${failedChecks} 项检查失败，开始时复查` : '';
-  })();
+            : targetFps.trim() && !(Number(targetFps) > 0 && Number(targetFps) <= 480)
+              ? '目标帧率应大于 0 且不超过 480'
+              : (strictStart || selected.length === 1) &&
+                  selected.includes('slow_frames') &&
+                  (!targetFps.trim() || expectation === 'on_demand')
+                ? '统计慢帧次数需要填写目标帧率，且画面更新预期不能为按需更新'
+                : !s?.allowed_actions.start?.enabled
+                  ? s?.allowed_actions.start?.reason || '准备条件尚未满足'
+                  : '';
   const readySummaryText = useMemo(() => {
     if (startReason) return startReason;
     const transport =
@@ -538,8 +523,12 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     : pendingStart
       ? selected
       : s?.session?.selected_metrics ?? [];
+  const capturedLive = selectedLive.filter(id =>
+    (!statusSession?.capture_metrics || statusSession.capture_metrics.includes(id)) &&
+    !statusSession?.unavailable_metrics?.some(item => item.id === id),
+  );
   const liveMetrics = projectMetrics(
-    Object.fromEntries(Object.entries(s?.metrics ?? {}).filter(([id]) => selectedLive.includes(id))),
+    Object.fromEntries(Object.entries(s?.metrics ?? {}).filter(([id]) => capturedLive.includes(id))),
   );
   const liveLabels = componentLabels(liveMetrics, names);
   const historyIds = activeDetail ? summaryIds(activeDetail.summary) : [];
@@ -652,7 +641,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const workingMetrics = showingLive
     ? Array.from(
         new Set([
-          ...selectedLive.filter(id => !['battery', 'cpu_frequency', 'system_network'].includes(id)),
+          ...capturedLive.filter(id => !['battery', 'cpu_frequency', 'system_network', 'thermal'].includes(id)),
           ...liveSeries,
         ]),
       )
@@ -678,6 +667,16 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const inspectorOpen =
     hasInspectorData && !preparing && page !== 'diagnostics' &&
     (inspectorPrefs[page] ?? (!compact && (page !== 'compare' || compareViewTab === 'chart')));
+  const liveReadouts = showingLive && s?.lifecycle === 'recording' && !inspectorOpen
+    ? (visibleChartMetrics.length ? visibleChartMetrics : displayedMetrics(liveSeries, preference('chart-order', null)))
+        .flatMap(id => {
+          const m = liveMetrics[id];
+          if (m?.health !== 'valid' || m.numeric === false || typeof m.value !== 'number' || !Number.isFinite(m.value))
+            return [];
+          const value = `${Number(m.value.toFixed(1))}${m.unit ? ` ${m.unit}` : ''}`;
+          return [{ id, label: m.label || prepareMetrics[id]?.[0] || names[id] || id, value }];
+        }).slice(0, 3)
+    : [];
   const setPageInspectorOpen = (next: boolean) => {
     if (page === 'diagnostics') return;
     setInspectorPrefs(old => ({ ...old, [page]: next }));
@@ -1010,14 +1009,15 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               <FloatingPanel label="采集配置" trigger="采集配置" className="frozen-config">
                 <h3>{showingLive ? '本次采集目标' : '已保存的采集配置'}</h3>
                 <p>{showingLive ? s?.target?.package : activeDetail?.record.target?.package}</p>
-                <ul>{(showingLive ? selectedLive : activeDetail?.record.selected_metrics ?? []).map(id =>
-                  <li key={id}>{names[id] ?? id}{showingLive && s?.metrics[id]?.reason ? ' · ' + s.metrics[id].reason : ''}</li>)}</ul>
+                <ul>{(showingLive ? selectedLive : activeDetail?.record.selected_metrics ?? []).map(id => {
+                  const reason = showingLive && (statusSession?.unavailable_metrics?.find(item => item.id === id)?.reason || s?.metrics[id]?.reason);
+                  return <li key={id}>{names[id] ?? id}{reason ? ' · ' + reason : ''}</li>;
+                })}</ul>
+                {showingLive && !preparing && statusSession && s && (
+                  <CaptureProgress snapshot={s} labels={names} />
+                )}
               </FloatingPanel>
             )}
-            {showPrepareGuide && startHint && (
-              <span className="limit-note" id="start-hint" role="status">{startHint}</span>
-            )}
-
             {page === 'prepare' && !awaitingResult && (showingLive || !activeView) && (
               <div className="capture-action-group">
               {showingLive && !preparing && (
@@ -1071,7 +1071,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 ) : (
                   <button
                     className="primary"
-                    aria-describedby={startReason ? 'prepare-target' : startHint ? 'start-hint' : undefined}
+                    aria-describedby={startReason ? 'prepare-target' : undefined}
                     onClick={() => void start()}
                     disabled={!!startReason}
                   >
@@ -1142,33 +1142,14 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               />
             )}
 
-            {showingLive && s?.lifecycle === 'recording' && !inspectorOpen && (
+            {liveReadouts.length > 0 && (
               <div className="live-readouts" aria-label="实时指标读数">
-                {(visibleChartMetrics.length
-                  ? visibleChartMetrics
-                  : displayedMetrics(liveSeries, preference('chart-order', null))
-                )
-                  .slice(0, 3)
-                  .map(id => {
-                    const m = s.metrics?.[id];
-                    const healthyValue =
-                      m &&
-                      m.health === 'valid' &&
-                      typeof m.value === 'number' &&
-                      Number.isFinite(m.value)
-                        ? `${Number(m.value.toFixed(1))}${m.unit ? ` ${m.unit}` : ''}`
-                        : '—';
-                    return (
-                      <span
-                        key={id}
-                        className="live-readout-pill"
-                        title={`${liveLabels[id] ?? names[id] ?? id}：${healthyValue}`}
-                      >
-                        <small>{liveLabels[id] ?? names[id] ?? id}</small>
-                        <b>{healthyValue}</b>
-                      </span>
-                    );
-                  })}
+                {liveReadouts.map(({ id, label, value }) => (
+                  <span key={id} className="live-readout-pill" title={`${label}：${value}`}>
+                    <small>{label}</small>
+                    <b>{value}</b>
+                  </span>
+                ))}
               </div>
             )}
 
@@ -1411,17 +1392,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               </FloatingPanel>
             )}
 
-            <CaptureAvailability
-              items={
-                showingResult
-                  ? activeDetail?.record.unavailable_metrics
-                  : showingLive
-                    ? statusSession?.unavailable_metrics
-                    : undefined
-              }
-            />
-            {showingLive && !preparing && statusSession && s && <CaptureProgress snapshot={s} labels={names} />}
-
+            {showingResult && <CaptureAvailability items={activeDetail?.record.unavailable_metrics} />}
             {awaitingResult ? (
               <section className="prepare-empty-guide" aria-label="读取保存结果">
                 <div className="guide-card">
@@ -1501,24 +1472,9 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     'prepare',
                   )
                 }
-                onProbe={() =>
-                  void act(
-                    'probe',
-                    async () => {
-                      if (!deviceTarget.confirmed || !s?.target) {
-                        deviceTarget.setRetryPreparation(n => n + 1);
-                        return;
-                      }
-                      await core.command('probe');
-                    },
-                    'prepare',
-                  )
-                }
                 selected={selected}
                 setSelected={setSelected}
                 selectedLive={selectedLive}
-                capMap={capMap}
-                unavailable={unavailable}
                 strictStart={strictStart}
                 setStrictStart={setStrictStart}
                 samplePeriod={samplePeriod}
@@ -1611,7 +1567,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 status={
                   showingLive ? (
                     <LiveFrameCounts
-                      ids={selectedLive.filter(isToolJank)}
+                      ids={capturedLive.filter(isToolJank)}
                       snapshot={s!}
                       summary={!live.range && !live.pending ? live.summary ?? undefined : undefined}
                     />

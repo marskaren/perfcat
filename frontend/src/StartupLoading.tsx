@@ -18,8 +18,7 @@ export function StartupLoading({progress,selected,labels,session,operation}:Star
  const cancelling=operation?.status==='cancelling';
  const phase=cancelling?'正在取消启动':!progress?'正在提交测试':
   progress.phase==='target_check'?'正在核验设备与应用':
-  progress.phase==='capability_check'?'正在检查所选采集来源':
-  progress.phase==='waiting_previous_check'?'正在结束上一次能力检查':'正在校时并建立所选指标的采集基线';
+  progress.phase==='capability_check'||progress.phase==='waiting_previous_check'?'正在准备采集':'正在校时并建立所选指标的采集基线';
  const ready=progress?.ready_metrics??[];
  const pending=progress?.pending_metrics??selected;
  return <section className="startup-loading" role="status" aria-live="polite" aria-label="采集准备中">
