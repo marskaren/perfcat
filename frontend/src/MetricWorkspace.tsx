@@ -6,7 +6,7 @@ import { FloatingPanel } from './FloatingPanel';
 import { TimelineOverview } from './components/TimelineOverview';
 import { sceneLabels, shiftedLabels, type SceneLabel } from './labels';
 import type { Point } from './chart-data';
-import { rangeText, displayedMetrics, preference, type TimeRange, type Timeline } from './workspace-model';
+import { displayedMetrics, rangeText, type ChartFilter, type TimeRange, type Timeline } from './workspace-model';
 import { recordWindow } from './timeline-view';
 import { validateCustomRange } from './hooks/useCompareSlots';
 import { useTimeline } from './hooks/useTimeline';
@@ -19,7 +19,8 @@ interface MetricWorkspaceProps {
   currentLabel?: Marker;
   savedLabels?: Marker[];
   onEditLabel?: (label: SceneLabel) => void;
-  onVisibleMetricsChange?: (ids: string[]) => void;
+  initialFilter?: ChartFilter;
+  onVisibleMetricsChange?: (ids: string[], filter: ChartFilter) => void;
   metadataRevision?: string;
   status?: ReactNode | ((timeline: Timeline | null) => ReactNode);
   core: CoreBridge;
@@ -49,7 +50,7 @@ function projectPoints(timeline: Timeline | undefined, side?: TimeRange, fallbac
 export function MetricWorkspace({
   viewport, core, recordId, durationMs, origin = '0', fpsThreshold, metrics, labels, live, points,
   selection, onSelection, onError, compare, status, onEditLabel, metadataRevision, currentLabel,
-  savedLabels = [], onVisibleMetricsChange,
+  savedLabels = [], initialFilter, onVisibleMetricsChange,
 }: MetricWorkspaceProps) {
   const b = (compare && selection) || { from_ms: 0, to_ms: durationMs };
   const a = compare?.range ?? { from_ms: 0, to_ms: compare?.durationMs ?? 0 };
@@ -79,9 +80,11 @@ export function MetricWorkspace({
     setTo('');
   }, [recordId]);
 
-  const [visible, setVisible] = useState(() => displayedMetrics(metrics, preference<string[] | null>('chart-order', null)));
-  const onDisplay = useCallback((ids: string[]) => setVisible(old => old.join('|') === ids.join('|') ? old : ids), []);
-  useEffect(() => onVisibleMetricsChange?.(visible), [visible, onVisibleMetricsChange]);
+  const [visible, setVisible] = useState(() => displayedMetrics(metrics, initialFilter));
+  const onDisplay = useCallback((ids: string[], filter: ChartFilter) => {
+    setVisible(ids);
+    onVisibleMetricsChange?.(ids, filter);
+  }, [onVisibleMetricsChange]);
   const queried = Array.from(new Set([...visible, ...metrics.filter(id => id === 'tool_jank' || id === 'tool_big_jank')]));
   const timeline = useTimeline({
     core, scope, recordId, metrics: queried, metadataRevision, onError,
@@ -134,7 +137,7 @@ export function MetricWorkspace({
           <Chart
             sceneLabels={bLabels} baselineLabels={aLabels} comparing={!!compare} onEditLabel={onEditLabel}
             status={typeof status === 'function' ? status(timeline ?? null) : status}
-            fpsThreshold={fpsThreshold} onDisplayChange={onDisplay} points={chartPoints} metrics={metrics}
+            fpsThreshold={fpsThreshold} initialFilter={initialFilter} onDisplayChange={onDisplay} points={chartPoints} metrics={metrics}
             labels={labels} selection={compare && selection ? { from_ms: 0, to_ms: b.to_ms - b.from_ms } : selection}
             viewRange={visibleRange} extentMs={extent} onView={changeView} onResetView={resetView}
             collectionEvents={events} eventsTruncated={timeline?.collection_events_truncated}

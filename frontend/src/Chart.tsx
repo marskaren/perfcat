@@ -7,7 +7,7 @@ import {CanvasRenderer} from 'echarts/renderers';
 import {metricSeries} from './chart-data';
 import type {Point} from './chart-data';
 import {preference,savePreference,displayedMetrics} from './workspace-model';
-import type {TimeRange,CollectionEvent} from './workspace-model';
+import type {ChartFilter,TimeRange,CollectionEvent} from './workspace-model';
 import {CollectionTrack} from './CollectionTrack';
 import {FloatingPanel} from './FloatingPanel';
 import {LabelTrack} from './LabelTrack';
@@ -26,7 +26,8 @@ interface ChartProps {
   comparing?: boolean;
   onEditLabel?: (label: SceneLabel) => void;
   status?: ReactNode;
-  onDisplayChange?: (ids: string[]) => void;
+  initialFilter?: ChartFilter;
+  onDisplayChange?: (ids: string[], filter: ChartFilter) => void;
   points: Point[];
   fpsThreshold?: number;
   metrics: string[];
@@ -45,13 +46,13 @@ interface ChartProps {
 export function Chart({
   points, fpsThreshold, metrics: available, labels, selection, onSelect, onView, onResetView, extentMs,
   onEditLabel, sceneLabels = [], baselineLabels = [], comparing = false, baseline = [], status,
-  onDisplayChange, viewRange, collectionEvents = [], eventsTruncated = false,
+  initialFilter, onDisplayChange, viewRange, collectionEvents = [], eventsTruncated = false,
 }: ChartProps) {
  const [usedRange,setUsedRange]=useState(()=>preference('chart-range-used',false));
  const gesture='拖动选择统计区间 · Ctrl + 滚轮缩放 · 双击时间轴还原';
- const [chosen,setChosen]=useState<string[]|null>(()=>preference('chart-order',null));
+ const [filter,setFilter]=useState<ChartFilter>(()=>initialFilter??{hidden:[],order:[]});
  const [focusKey,setFocusKey]=useState<string|null>(null);
- const shown=displayedMetrics(available,chosen);
+ const shown=displayedMetrics(available,filter);
  const plots=groupPlots(shown);
  const enlarged=plots.find(plot=>plot.key===focusKey);
  const groups=enlarged?[enlarged]:plots;
@@ -67,15 +68,14 @@ export function Chart({
    const ordered=plots.slice();
    const [moved]=ordered.splice(from,1);
    ordered.splice(to,0,moved);
-   choose(ordered.flatMap(plot=>plot.ids));
+   setFilter({...filter,order:ordered.flatMap(plot=>plot.ids)});
  };
- useEffect(()=>onDisplayChange?.(metrics),[metrics.join('|'),onDisplayChange]);
+ useEffect(()=>onDisplayChange?.(metrics,filter),[metrics.join('|'),filter,onDisplayChange]);
  const dragStart=useRef<{seconds:number;x:number;min:number;max:number;left:number;width:number}|null>(null);
  const [preview,setPreview]=useState<{left:number;width:number;fromSec:number;toSec:number}|null>(null);
  const layoutKey=useRef('');
  const element=useRef<HTMLDivElement>(null),instance=useRef<echarts.EChartsType|null>(null);
  const bounds=useMemo(()=>{if(viewRange)return {min:viewRange.from_ms/1000,max:viewRange.to_ms/1000};let min=Infinity,max=-Infinity;for(const p of [...points,...baseline]){min=Math.min(min,p.seconds);max=Math.max(max,p.seconds);}return {min:Number.isFinite(min)?min:0,max:Number.isFinite(max)&&max>min?max:min+1};},[points,baseline,viewRange?.from_ms,viewRange?.to_ms]);
- const choose=(next:string[]|null)=>{setChosen(next);savePreference('chart-order',next);};
  const [plotHeight,setPlotHeight]=useState(0);
  // Only viewport/toolbar changes alter plot geometry. No DOM measurement on a sample tick.
  const cell=enlarged?Math.max(comparing?128:88,plotHeight||280):comparing?128:plotHeight
@@ -132,13 +132,12 @@ export function Chart({
  return <>
    <div className="chart-display-tools">
      <FloatingPanel label="显示指标" trigger={<>显示指标 · {shown.length}/{available.length}</>} className="metric-popover">
-       <p>仅调整显示，不改变采集项。最多显示 8 项。</p>
        {available.map(id=><label key={id}>
-         <input type="checkbox" checked={shown.includes(id)} disabled={!shown.includes(id)&&shown.length>=8}
-           onChange={e=>choose(e.target.checked?[...shown,id]:shown.filter(x=>x!==id))}/>
+         <input type="checkbox" checked={shown.includes(id)}
+           onChange={e=>setFilter({...filter,hidden:e.target.checked?filter.hidden.filter(x=>x!==id):[...filter.hidden,id]})}/>
          {labels[id]??id}
        </label>)}
-       <button onClick={()=>{choose(null);setFocusKey(null);}}>恢复默认曲线</button>
+       <button onClick={()=>{setFilter({hidden:[],order:[]});setFocusKey(null);}}>恢复默认曲线</button>
      </FloatingPanel>
      <FloatingPanel label="图表顺序 / 放大" trigger="图表顺序 / 放大" triggerTitle={gesture} className="metric-popover">
        <p>拖动标题排序，双击标题放大或恢复。</p>
@@ -161,7 +160,7 @@ export function Chart({
    <LabelTrack title={comparing?'B · Label':'Label'} items={sceneLabels} range={range}
      onEdit={onEditLabel} onSelect={onSelect}/>
    <CollectionTrack events={collectionEvents} range={range} labels={labels} onSelect={onSelect} truncated={eventsTruncated}/>
-   {!metrics.length?<div className="empty-chart">请选择需要查看的曲线。</div>:<div className="curve-container">
+   {!metrics.length?<div className="empty-chart">{available.length?'请选择需要查看的曲线。':'暂无有效数据'}</div>:<div className="curve-container">
      <div ref={element} onDoubleClick={event=>{
        const y=event.clientY-event.currentTarget.getBoundingClientRect().top;
        if(y%cell>=cell-22)onResetView?.();

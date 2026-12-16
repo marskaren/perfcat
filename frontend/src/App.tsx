@@ -10,6 +10,7 @@ import { active } from './protocol';
 import type { ExportJob } from './protocol';
 import { useRecordView } from './hooks/useRecordViews';
 import { useLiveAnalysis } from './hooks/useRangeAnalysis';
+import { useLiveSeries } from './hooks/useLiveSeries';
 import { useSavedResult } from './hooks/useSavedResult';
 import { MetricWorkspace, outsideComparisonRange } from './MetricWorkspace';
 import { StartupLoading } from './StartupLoading';
@@ -21,14 +22,14 @@ import { EvidenceDock } from './EvidenceDock';
 import { FloatingPanel } from './FloatingPanel';
 import { LabelEditor } from './LabelTrack';
 import type { SceneLabel } from './labels';
-import { displayedMetrics, preference, savePreference, rangeText } from './workspace-model';
-import type { TimeRange } from './workspace-model';
+import { preference, savePreference, rangeText } from './workspace-model';
+import type { ChartFilter, TimeRange } from './workspace-model';
 import { ImportRecordForm } from './HistoryActions';
 import type { AuxJob } from './HistoryActions';
 import { SceneConditions } from './SceneActions';
 import { ReportSelection, exportScope } from './ReportSelection';
 import { useReportOptions } from './hooks/useReportOptions';
-import { projectMetrics, summaryIds, componentLabels } from './metric-components';
+import { projectMetrics, summaryIds, summarySeries, validReading, componentLabels } from './metric-components';
 import {
   capabilityTiming,
   formatDuration,
@@ -242,7 +243,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   }, []);
   const [showJobs, setShowJobs] = useState(false);
   const [newTest, setNewTest] = useState(false);
-  const [visibleChartMetrics, setVisibleChartMetrics] = useState<string[]>([]);
+  const [chartDisplay, setChartDisplay] = useState<{ recordId: string; ids: string[]; filter: ChartFilter }>();
   const { regression, setRegression }=compareState;
   const savedId = !operationPreparing && !pendingStart && !newTest &&
     s?.lifecycle === 'ended' && s.persistence === 'committed' ? s.session?.id : undefined;
@@ -530,17 +531,16 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const liveMetrics = projectMetrics(
     Object.fromEntries(Object.entries(s?.metrics ?? {}).filter(([id]) => capturedLive.includes(id))),
   );
-  const liveLabels = componentLabels(liveMetrics, names);
+  const liveLabels = componentLabels(liveMetrics, componentLabels(live.summary?.metrics ?? {}, names));
   const historyIds = activeDetail ? summaryIds(activeDetail.summary) : [];
   const historyLabels = activeDetail ? componentLabels(activeDetail.summary.metrics, names) : names;
-  const liveSeries = Object.keys(liveMetrics).filter(
-    id => liveMetrics[id].numeric !== false && typeof liveMetrics[id].value !== 'string',
+  const liveSeries = useLiveSeries(
+    running && !starting ? s?.session?.id : undefined, capturedLive, liveMetrics, live.summary,
   );
-  const historySeries = historyIds.filter(
-    id =>
-      !historyIds.some(child => activeDetail?.summary.metrics[child]?.parent_metric_id === id) &&
-      activeDetail?.summary.metrics[id]?.numeric !== false,
-  );
+  const liveDisplay = showingLive && chartDisplay?.recordId === recordId ? chartDisplay : undefined;
+  const onLiveDisplay = useCallback((ids: string[], filter: ChartFilter) => {
+    if (recordId) setChartDisplay({ recordId, ids, filter });
+  }, [recordId]);
 
   const canStop = state.connected && !!s?.allowed_actions.stop?.enabled;
   const requestStop = () => {
@@ -638,16 +638,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     }
   };
 
-  const workingMetrics = showingLive
-    ? Array.from(
-        new Set([
-          ...capturedLive.filter(id => !['battery', 'cpu_frequency', 'system_network', 'thermal'].includes(id)),
-          ...liveSeries,
-        ]),
-      )
-    : activeDetail
-      ? historySeries
-      : selected;
+  const workingMetrics = showingLive ? liveSeries : activeDetail ? summarySeries(activeDetail.summary) : selected;
   const workingLabels = showingLive ? liveLabels : activeDetail ? historyLabels : names;
 
   const [inspectorPrefs, setInspectorPrefs] = useState<
@@ -668,11 +659,10 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     hasInspectorData && !preparing && page !== 'diagnostics' &&
     (inspectorPrefs[page] ?? (!compact && (page !== 'compare' || compareViewTab === 'chart')));
   const liveReadouts = showingLive && s?.lifecycle === 'recording' && !inspectorOpen
-    ? (visibleChartMetrics.length ? visibleChartMetrics : displayedMetrics(liveSeries, preference('chart-order', null)))
+    ? (liveDisplay?.ids ?? liveSeries)
         .flatMap(id => {
           const m = liveMetrics[id];
-          if (m?.health !== 'valid' || m.numeric === false || typeof m.value !== 'number' || !Number.isFinite(m.value))
-            return [];
+          if (!validReading(m)) return [];
           const value = `${Number(m.value.toFixed(1))}${m.unit ? ` ${m.unit}` : ''}`;
           return [{ id, label: m.label || prepareMetrics[id]?.[0] || names[id] || id, value }];
         }).slice(0, 3)
@@ -1539,7 +1529,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               </section>
             ) : showCompareEmptyMain || (page === 'compare' && compareViewTab === 'table') ? null : (
               <MetricWorkspace
-                key={showingLive?'live':page}
+                key={JSON.stringify([showingLive ? 'live' : page, recordId])}
                 viewport={showingLive?liveViewport:page==='history'?replayViewport:page==='compare'?compareViewport:endedViewport}
                 metadataRevision={
                   showingLive ? statusSession?.metadata_revision : activeDetail?.record.metadata_revision
@@ -1581,7 +1571,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 live={showingLive}
                 selection={activeAppliedRange}
                 onSelection={range => { if (rangeWarning) setScopeError('compare', null); void selectRange(range); }}
-                onVisibleMetricsChange={setVisibleChartMetrics}
+                initialFilter={liveDisplay?.filter}
+                onVisibleMetricsChange={showingLive ? onLiveDisplay : undefined}
                 onError={setActivePageError}
                 compare={
                   page === 'compare' && compareState.slots.a?.recordId

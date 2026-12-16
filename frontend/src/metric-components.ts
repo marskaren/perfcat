@@ -38,6 +38,16 @@ export function observationPoints(metrics: Record<string, Metric>, origin: strin
 export function summaryIds(summary: Summary): string[] {
   return summary.selected_metrics.flatMap(id => [id, ...Object.keys(summary.metrics).filter(key => summary.metrics[key].parent_metric_id === id)]);
 }
+export function summarySeries(summary: Summary): string[] {
+  const parents = new Set(Object.values(summary.metrics).map(m => m.parent_metric_id));
+  return summaryIds(summary).filter(id => {
+    const metric = summary.metrics[id];
+    return !parents.has(id) && metric?.count > 0 && metric.numeric !== false && id !== 'battery.status';
+  });
+}
+export function validReading(metric?: Metric): metric is Metric & { value: number } {
+  return metric?.health === 'valid' && metric.numeric !== false && typeof metric.value === 'number' && Number.isFinite(metric.value);
+}
 export function componentLabels(metrics: Record<string, {label?: string;unit?: string}>, labels: Record<string,string>) {
   return {...labels, ...Object.fromEntries(Object.entries(metrics).filter(([,m]) => m.label).map(([id,m]) => [id, `${m.label}${m.unit ? ` (${m.unit})` : ''}`]))};
 }

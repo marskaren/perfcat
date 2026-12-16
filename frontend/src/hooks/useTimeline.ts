@@ -27,24 +27,39 @@ export function useTimeline({
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
-    let pending = false;
-    const query_id = crypto.randomUUID();
-    const timer = setTimeout(() => {
-      pending = true;
-      void core.command<Timeline>('query_timeline', {
-        record_id: recordId, ...range, metric_ids: metrics, max_points: overview ? 200 : 1000,
-        ...(!overview && { pixel_width: 1200 }), query_id,
-      }).then(data => {
-        if (!data?.series) throw new Error('时间轴查询返回格式无效，请更新采集服务。');
-        if (alive) setResult({ scope, data });
-      }).catch(error => {
+    let pending: string | undefined;
+    const timer = setTimeout(async () => {
+      // Core accepts 16 curves per query. Keep one request in flight per view.
+      const batchSize = 16;
+      const maxPoints = overview ? 200 : Math.min(1000, Math.floor(10000 / Math.max(1, metrics.length)));
+      let combined: Timeline | undefined;
+      try {
+        // An empty selection still needs labels and collection events.
+        for (let i = 0; i === 0 || i < metrics.length; i += batchSize) {
+          pending = crypto.randomUUID();
+          const data = await core.command<Timeline>('query_timeline', {
+            record_id: recordId, ...range, metric_ids: metrics.slice(i, i + batchSize), max_points: maxPoints,
+            ...(!overview && { pixel_width: 1200 }), query_id: pending,
+          });
+          pending = undefined;
+          if (!alive) return;
+          if (!data?.series) throw new Error('时间轴查询返回格式无效，请更新采集服务。');
+          combined = combined ? {
+            ...combined, series: { ...combined.series, ...data.series },
+            gaps: [...(combined.gaps ?? []), ...(data.gaps ?? [])],
+          } : data;
+        }
+        if (combined) setResult({ scope, data: combined });
+      } catch (error) {
         if (alive) latestError.current?.(errorText(error));
-      }).finally(() => { pending = false; });
+      } finally {
+        pending = undefined;
+      }
     }, overview ? 500 : 180);
     return () => {
       alive = false;
       clearTimeout(timer);
-      if (pending) void core.command('cancel_query', { query_id }).catch(() => {});
+      if (pending) void core.command('cancel_query', { query_id: pending }).catch(() => {});
     };
     // Live snapshots have a per-second refresh token; including every change
     // of elapsed time here would continually postpone the debounced query.

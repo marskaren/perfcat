@@ -1,5 +1,12 @@
 export type TimeRange = {from_ms:number;to_ms:number};
-export function displayedMetrics(available:string[],chosen:string[]|null){const order=['fps','frame_interval','app_cpu','app_rss','system_cpu','tool_jank','tool_big_jank'];return chosen===null?[...order.filter(id=>available.includes(id)),...available.filter(id=>!order.includes(id))].slice(0,4):chosen.filter(id=>available.includes(id)).slice(0,8);}
+export type ChartFilter = { hidden: string[]; order: string[] };
+export function displayedMetrics(available: string[], filter?: ChartFilter) {
+  if (!filter) return available;
+  // Only explicit exclusions hide a curve. Later readings still appear after a reorder.
+  const { hidden, order } = filter;
+  return [...order.filter(id => available.includes(id)), ...available.filter(id => !order.includes(id))]
+    .filter(id => !hidden.includes(id));
+}
 export interface CollectionEvent {id:string;from_ms:number;to_ms:number|null;status:'interrupted'|'recovered';reason:string;recovery_reason:string;metric_ids:string[]}
 export interface Timeline {labels?:import('./protocol').Marker[];origin_host_ns?:string;duration_ms?:number;series:Record<string,[number,number|null][]>;events:import('./protocol').Marker[];collection_events?:CollectionEvent[];collection_events_truncated?:boolean;gaps:unknown[];actual_range:TimeRange;resolution_ms:number;query_id:string;source_revisions:Record<string,unknown>;presentation_delay_ms?:number;projection_algorithm?:string}
 export const metricUnits:Record<string,string>={battery_current:'mA',battery_voltage:'V',battery_power:'mW',battery_charge:'mAh · 有效区间累计',battery_energy:'mWh · 有效区间累计',fps:'FPS',frame_interval:'ms',app_cpu:'% · 单核等效',app_cpu_normalized:'% · 整机时间占比',system_cpu:'%',app_rss:'MiB',app_pss:'MiB',tool_jank:'次 / 完整 1 秒',tool_big_jank:'次 / 完整 1 秒'};
