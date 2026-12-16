@@ -7,6 +7,7 @@
 .workstation .range-inspector h3{color:var(--ink)}
 .workstation .scene-strip,.workstation .chart-display-tools{background:var(--p-inset);padding:4px 0;min-height:40px}
 .workstation .scene-strip{padding-inline:var(--gutter)}
+/* Keep the background on the scroller so ECharts hover canvases stay transparent. */
 .workstation .chart-scroller{border:none;background:var(--p-inset);scrollbar-gutter:stable;border-radius:10px}
 .plot-header{
   display:flex;align-items:center;gap:8px;position:absolute;left:0;right:24px;
@@ -188,7 +189,7 @@
 .workstation .settings-sections .save-dir-row { flex-wrap: wrap }
 .stats-detail-panel :is(td,th):not(:first-child), .raw-samples-panel :is(td,th):not(:last-child),
 .compare-result-table :is(td,th):nth-child(n+3):nth-child(-n+6) { text-align:right; font-variant-numeric:tabular-nums }
-.log-rows, .log-rows button, .chart-scroller canvas { background: var(--p-inset) }
+.log-rows, .log-rows button { background: var(--p-inset) }
 .workstation .chart-display-tools { padding-inline: 8px }
 .compare-action-row .segmented { margin-right:auto }
 .compare-summary { display:flex;align-items:center;gap:12px;flex:1;min-width:240px }
