@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { FloatingPanel } from '../FloatingPanel';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import { errorText } from '../bridge';
 import type { CoreBridge } from '../bridge';
 import type { AppInfo, Capability, Device, ProcessCandidate, Session, Snapshot } from '../protocol';
 import { BatteryApiControl } from '../BatteryApiControl';
@@ -29,7 +28,7 @@ export interface PrepareSidebarProps {
   devices: Device[];
   lastDevicesCheck?: {error: string | null} | null;
   openDiagnostics: () => void;
-  setDevices: Dispatch<SetStateAction<Device[]>>;
+  selectWirelessTransport: (serial: string, fromUsb?: string) => void;
   serial: string;
   setSerial: Dispatch<SetStateAction<string>>;
   selectedDevice?: Device;
@@ -49,9 +48,7 @@ export interface PrepareSidebarProps {
   setProcessCandidates: Dispatch<SetStateAction<ProcessCandidate[]>>;
   recheckingTarget: boolean;
   selectionGeneration: MutableRefObject<number>;
-  setRetryPreparation: Dispatch<SetStateAction<number>>;
   onClearDetail: () => void;
-  onPrepareError: (message: string) => void;
   onSelectWindow: (layer: string) => void;
   onProbe: () => void;
   selected: string[];
@@ -280,20 +277,15 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
             <WirelessConnection
               core={p.core}
               serial={p.serial}
+              usbOnline={p.deviceOnline && transportLabel === 'USB' && !p.serial.startsWith('emulator-')}
               disabled={!p.connected || !!p.prepareBusy}
               open={wifiOpen}
               onOpenChange={setWifiOpen}
               hideSummary
-              onConnected={value => {
-                p.setSerial(value);
-                p.setPackageName('');
-                p.setApps([]);
-                p.onClearDetail();
+              onConnected={(value, fromUsb) => {
+                p.selectWirelessTransport(value, fromUsb);
+                if (value !== p.serial) p.onClearDetail();
                 setWifiOpen(false);
-                void p.core
-                  .command<{ devices: Device[] }>('list_devices')
-                  .then(r => p.setDevices(r.devices))
-                  .catch(e => p.onPrepareError(errorText(e)));
               }}
             />
           </section>

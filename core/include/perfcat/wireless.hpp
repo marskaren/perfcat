@@ -25,6 +25,11 @@ inline json wireless_services(const std::string& text) {
  }return {{"services",services},{"manual_available",true}};
 }
 inline bool same_device(const json&a,const json&b){
- auto boot=a.value("boot_id","");return !boot.empty()&&boot==b.value("boot_id","")&&a.value("hardware_serial","")==b.value("hardware_serial","");
+ const auto boot=a.value("boot_id",""),hardware=a.value("hardware_serial","");
+ return !boot.empty()&&!hardware.empty()&&hardware!="unknown"&&boot==b.value("boot_id","")&&hardware==b.value("hardware_serial","");
 }
+class Adb;
+std::string usb_wifi_endpoint(const std::string& output);
+json discover_wireless_devices(const Adb& adb);
+json connect_wireless_device(const Adb& adb,const json& payload);
 }

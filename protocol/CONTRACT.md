@@ -34,10 +34,26 @@ unchanged. No database schema migration or historical reanalysis is performed.
 `operation_id` (1..80 characters), require the current control revision and are
 only available outside collection/probing/another connection operation.
 `cancel_wireless` accepts that operation ID. Pairing takes `endpoint` plus a
-six-digit `pairing_code`; connect/disconnect take `endpoint`; TCP bootstrap and
+six-digit `pairing_code`; manual connect/disconnect take `endpoint`; TCP bootstrap and
 API operations take `serial`. TCP bootstrap additionally accepts port 1..65535.
 Endpoint syntax is host:port or [IPv6]:port. Pairing and connection are separate.
 Pairing code is never included in pending response metadata or stored settings.
+
+`discover_wireless_devices` is read-only. It returns `services`, `manual_available`
+and `mdns_status` (available, empty, unavailable or unknown). Each service has
+`name`, `endpoint`, `pairing` and `source`. Online transports (`connected`, with
+`serial`) precede USB-derived addresses (`usb`, with `usb_serial`) and `mdns`.
+An online service-name transport may have an empty endpoint. Pairing addresses
+stay separate from connection addresses.
+
+`connect_device` accepts exactly one of `endpoint`, `connected_serial` or
+`usb_serial`. The second form revalidates an existing Wi-Fi transport. The
+third requires the specified authorized USB device. It reuses a verified
+Wi-Fi transport or reads a fresh Wi-Fi address and wireless debugging TLS
+port from USB and connects to it. Both hardware serial and boot ID must
+match before switching. It never enables legacy TCP, pairs a device, restarts
+ADB or drops an existing connection. A successful response includes
+`connected`, `serial`, `identity` and `reused`.
 
 `list_devices` returns one logical group per verified boot/hardware identity,
 with explicit `transports` choices; uncertain identities are never merged.

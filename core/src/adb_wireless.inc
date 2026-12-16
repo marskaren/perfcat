@@ -1,8 +1,21 @@
 // Only argument-vector process launches; pairing secrets are sent on stdin.
 json Adb::wireless(const std::string&operation,const json&payload,const std::shared_ptr<std::atomic_bool>&cancel)const{
  std::vector<std::string> args;std::string endpoint,secret;
- if(operation=="discover_wireless_devices")args={"mdns","services"};
- else if(operation=="enable_wireless_tcp"){
+ if(operation=="discover_wireless_devices"||operation=="connect_device"){
+  auto job=interruptible([cancel]{return cancel&&cancel->load();});
+  job.task()->deadline_ns=host_now_ns()+20000000000ULL;
+  try{
+   job.check();
+   auto result=operation=="discover_wireless_devices"?discover_wireless_devices(job):connect_wireless_device(job,payload);
+   job.check();
+   return result;
+  }catch(const Error&){
+   if(cancel&&*cancel)throw Error("cancelled","无线操作已取消");
+   if(job.cancelled())throw Error("wireless_timeout","无线操作超时，请检查网络和手机无线调试状态");
+   throw;
+  }
+ }
+ if(operation=="enable_wireless_tcp"){
   auto serial=payload.at("serial").get<std::string>();validate_token(serial);
   if(serial.find(':')!=std::string::npos||serial.find("._tcp")!=std::string::npos)throw Error("usb_required","请先选择 USB 授权设备");
   auto port=payload.value("port",5555);if(port<1||port>65535)throw Error("invalid_endpoint","端口必须为 1–65535");
@@ -11,8 +24,7 @@ json Adb::wireless(const std::string&operation,const json&payload,const std::sha
   endpoint=wireless_endpoint(payload.at("endpoint").get<std::string>());
   if(operation=="pair_device"){
    secret=payload.at("pairing_code").get<std::string>();if(secret.size()!=6||!std::all_of(secret.begin(),secret.end(),[](char c){return c>='0'&&c<='9';}))throw Error("invalid_pairing_code","请输入手机显示的 6 位配对码");args={"pair",endpoint};
-  }else if(operation=="connect_device")args={"connect",endpoint};
-  else if(operation=="disconnect_device")args={"disconnect",endpoint};
+  }else if(operation=="disconnect_device")args={"disconnect",endpoint};
   else throw Error("invalid_wireless_operation","未知无线连接操作");
  }
  if(cancel&&*cancel)throw Error("cancelled","无线操作已取消");
@@ -24,13 +36,7 @@ json Adb::wireless(const std::string&operation,const json&payload,const std::sha
  }
  // Do not retain adb output from pairing: it may echo the secret.
  if(process.exit_code()!=0)throw Error("wireless_failed",operation=="pair_device"?"配对失败，请检查配对码、端口和有效期":"无线操作失败，请检查网络和设备授权");
- if(operation=="discover_wireless_devices")return wireless_services(output);
  if(operation=="pair_device"){if(output.find("Successfully paired")==std::string::npos)throw Error("pair_failed","配对未成功，请重新打开配对页面");return {{"paired",true},{"connected",false},{"message","配对成功，请使用无线调试主页面的连接端口连接"}};}
- if(operation=="connect_device"){
-  bool found=false;auto listed=devices();for(const auto&d:listed.at("devices"))if(d.at("serial")==endpoint&&d.at("state")=="device")found=true;
-  if(!found)throw Error("connect_failed","尚未建立可用 ADB 连接；配对端口与连接端口通常不同");
-  auto id=identity(endpoint);return {{"connected",true},{"serial",endpoint},{"identity",id},{"message","设备已连接，请选择应用并检查采集能力"}};
- }
  if(operation=="enable_wireless_tcp"&&output.find("restarting in TCP mode")==std::string::npos)throw Error("tcpip_failed","设备未确认开启 TCP 调试");
  return {{"completed",true},{"message",operation=="disconnect_device"?"已断开指定无线连接":"TCP 调试已开启，请输入手机局域网地址连接"}};
 }

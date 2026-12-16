@@ -1470,7 +1470,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 devices={deviceTarget.devices}
                 lastDevicesCheck={deviceTarget.lastDevicesCheck}
                 openDiagnostics={() => setPage('diagnostics')}
-                setDevices={deviceTarget.setDevices}
+                selectWirelessTransport={deviceTarget.selectWirelessTransport}
                 serial={deviceTarget.serial}
                 setSerial={deviceTarget.setSerial}
                 selectedDevice={deviceTarget.selectedDevice}
@@ -1490,9 +1490,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 setProcessCandidates={deviceTarget.setProcessCandidates}
                 recheckingTarget={deviceTarget.recheckingTarget}
                 selectionGeneration={deviceTarget.selectionGeneration}
-                setRetryPreparation={deviceTarget.setRetryPreparation}
                 onClearDetail={clearEnded}
-                onPrepareError={msg => setScopeError('prepare', msg)}
                 onSelectWindow={layer =>
                   void act(
                     'window',

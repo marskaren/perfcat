@@ -77,6 +77,14 @@
 .wireless-connection.headless>summary{display:none}
 .wireless-connection{margin-top:6px;padding:8px;background:var(--base);border:1px solid var(--line);border-radius:6px}
 .wireless-connection:not([open]).headless{display:none}
+.workstation .usb-wifi-switch{margin-top:5px;width:100%;color:var(--blue);background:var(--selected)}
+.wireless-connection fieldset{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;border:0;padding:0;margin:0;min-width:0}
+.workstation .wireless-connection button{white-space:normal;overflow-wrap:anywhere}
+.wireless-connection .wireless-service{text-align:left;width:100%}
+.wireless-service strong{color:var(--blue)}
+.wireless-service span{display:block;margin-top:3px;color:var(--muted)}
+.wireless-feedback{font-size:12px;margin:6px 0 0;overflow-wrap:anywhere}
+.wireless-feedback[role=alert]{color:var(--error)}
 .app-meta,.app-not-running{margin:4px 0 2px}
 .app-not-running{color:var(--warning)}
 .probe-btn{margin-left:auto;display:inline-flex;align-items:center;gap:5px}

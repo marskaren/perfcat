@@ -92,6 +92,8 @@ export function useDeviceTarget({
 
   const selectionGeneration = useRef(0);
   const previousSerial = useRef('');
+  const preferredApp = useRef<{ serial: string; pkg: string } | undefined>(undefined);
+  const [wirelessRevision, setWirelessRevision] = useState(0);
   const dismissedPrepareError = useRef<string | null>(null);
   const preparationRef = useRef({ running, pendingStart });
   preparationRef.current = { running, pendingStart };
@@ -161,7 +163,25 @@ export function useDeviceTarget({
       live = false;
       clearInterval(timer);
     };
-  }, [core, connected, running]);
+  }, [core, connected, running, wirelessRevision]);
+
+  function selectWirelessTransport(next: string, fromUsb?: string) {
+    // Invalidate any older device poll and enumerate the new transport now.
+    setWirelessRevision(n => n + 1);
+    if (next === serial) {
+      // Keep the current selection usable while the list is refreshed.
+      setRetryPreparation(n => n + 1);
+      return;
+    }
+    ++selectionGeneration.current;
+    preferredApp.current = fromUsb === serial && packageName
+      ? { serial: next, pkg: packageName } : undefined;
+    setProcessChoice(undefined);
+    setProcessCandidates([]);
+    setPackageName('');
+    setApps([]);
+    setSerial(next);
+  }
 
   useEffect(() => {
     if (!serial || !connected || !deviceOnline) return;
@@ -170,6 +190,7 @@ export function useDeviceTarget({
     let complete = false;
     if (previousSerial.current !== serial) {
       previousSerial.current = serial;
+      if (preferredApp.current?.serial !== serial) preferredApp.current = undefined;
       setApps([]);
       setPackageName('');
     }
@@ -187,13 +208,12 @@ export function useDeviceTarget({
         if (live) {
           setForegroundApps(result.foreground_packages ?? [result.foreground_package]);
           setApps(result.apps);
-          setPackageName(current =>
-            result.apps.some(a => a.package === current)
-              ? current
-              : result.apps.some(a => a.package === result.foreground_package)
-                ? result.foreground_package
-                : '',
-          );
+          const preferred = preferredApp.current?.serial === serial ? preferredApp.current.pkg : '';
+          preferredApp.current = undefined;
+          setPackageName(current => {
+            const candidates = [current, preferred, result.foreground_package];
+            return candidates.find(pkg => pkg && result.apps.some(a => a.package === pkg)) ?? '';
+          });
           complete = true;
           dismissedPrepareError.current = null;
           setScopeError('prepare', null);
@@ -294,6 +314,7 @@ export function useDeviceTarget({
     allDevices,
     serial,
     setSerial,
+    selectWirelessTransport,
     selectedDevice,
     deviceOnline,
     hasUnauthorizedDevice,
