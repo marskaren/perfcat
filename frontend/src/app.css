@@ -1,0 +1,15 @@
+@layer legacy, tokens, layout, components, scene;
+@import "./style.css" layer(legacy);
+@import "./supplement.css" layer(legacy);
+@import "./evidence.css" layer(legacy);
+@import "./workspace.css" layer(legacy);
+@import "./ui/tokens.css" layer(tokens);
+@import "./floating-panel.css" layer(layout);
+@import "./scene-conditions.css" layer(layout);
+@import "./window-selection.css" layer(layout);
+@import "./startup-loading.css" layer(layout);
+@import "./labels.css" layer(layout);
+@import "./ui/workspaces.css" layer(layout);
+@import "./ui/analysis.css" layer(layout);
+@import "./ui/components.css" layer(components);
+@import "./ui/glass-scene.css" layer(scene);

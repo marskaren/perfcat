@@ -13,7 +13,7 @@ export function CollectionTrack({events,range,labels,onSelect,truncated}:{events
      <p><b>{(event.from_ms/1000).toFixed(2)} 秒</b> 开始中断{event.to_ms!=null?`，${(event.to_ms/1000).toFixed(2)} 秒恢复`:'，尚无恢复后的有效采样'}。</p>
      <p>{collectionReason(event.reason)}</p><p className="subtle">影响：{event.metric_ids.map(id=>labels[id]??id).join('、')}</p>
      <details><summary>诊断详情</summary><p>{event.reason}</p>{event.recovery_reason&&<p>{event.recovery_reason}</p>}</details>
-     {onSelect&&(event.to_ms??range.to_ms)>event.from_ms&&<button onClick={()=>onSelect({from_ms:event.from_ms,to_ms:event.to_ms??range.to_ms})}>统计此区间</button>}
+     {onSelect&&(event.to_ms??range.to_ms)>event.from_ms&&<button type="button" onClick={()=>onSelect({from_ms:event.from_ms,to_ms:event.to_ms??range.to_ms})}>统计此区间</button>}
    </section>)}
    {truncated&&<p className="subtle">仅显示最近 100 处中断</p>}
   </FloatingPanel>

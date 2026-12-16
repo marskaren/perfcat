@@ -30,10 +30,10 @@ export function BatteryApiControl({
     <fieldset id="battery-api-control" className="battery-api-control" disabled={disabled || pending}>
       <legend>可选电池辅助 APK</legend>
       <div className="actions">
-        <button type="button" onClick={() => void run(false)}>
+        <button type="button" aria-busy={pending} onClick={() => void run(false)}>
           检查辅助 APK
         </button>
-        <button type="button" onClick={() => void run(true)}>
+        <button type="button" aria-busy={pending} onClick={() => void run(true)}>
           安装 / 更新辅助 APK
         </button>
       </div>

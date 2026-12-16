@@ -1,3 +1,4 @@
+import { Icon } from './ui/icons';
 import { useEffect, useRef, useState } from 'react';
 import type { CoreBridge } from './bridge';
 import { errorText } from './bridge';
@@ -140,21 +141,22 @@ export function AuxJobs({
               {j.type === 'archive' ? (j.kind === 'import' ? '导入数据包' : '归档数据包') : '记录维护'} ·{' '}
               {labels[j.status] || j.status}
             </b>
-            <span>
+            <span role={j.error && !j.duplicate ? 'alert' : undefined}>
               {j.duplicate
                 ? '已有相同来源的本地副本，未覆盖记录。'
                 : j.error || j.display_path || j.final_path}
             </span>
           </div>
-          <progress value={j.progress ?? 0} max={100} />
+          {!terminal(j.status) &&
+              <progress max={100} value={j.progress || undefined} aria-label="任务进度" />}
           {j.status === 'succeeded' && j.local_record_id && (
-            <button onClick={() => onImported(j.local_record_id!)}>打开导入记录</button>
+            <button type="button" onClick={() => onImported(j.local_record_id!)}>打开导入记录</button>
           )}
           {j.status === 'failed' && j.type === 'maintenance' && (
-            <button onClick={() => void retryMaintenance(j)}>重试维护任务</button>
+            <button type="button" onClick={() => void retryMaintenance(j)}>重试维护任务</button>
           )}
           {j.status === 'failed' && j.type === 'archive' && (
-            <button
+            <button type="button"
               onClick={() =>
                 void core
                   .command<AuxJob>('retry_archive', { job_id: j.id })
@@ -182,11 +184,11 @@ export function AuxJobs({
                 <pre>{JSON.stringify(j.recovery_preview.missing_ranges, null, 2)}</pre>
               </details>
               {confirmPartial !== j.id ? (
-                <button onClick={() => setConfirmPartial(j.id)}>查看部分恢复确认</button>
+                <button type="button" onClick={() => setConfirmPartial(j.id)}>查看部分恢复确认</button>
               ) : (
                 <div>
                   <p>确认创建包含缺失的新记录？此操作只能恢复校验通过的数据块，无法还原损坏数据。</p>
-                  <button
+                  <button type="button"
                     onClick={() =>
                       void core
                         .command<{ job_id: string }>('import_archive', {
@@ -207,13 +209,13 @@ export function AuxJobs({
                   >
                     确认恢复可验证的部分
                   </button>
-                  <button onClick={() => setConfirmPartial(null)}>返回</button>
+                  <button type="button" onClick={() => setConfirmPartial(null)}>返回</button>
                 </div>
               )}
             </div>
           )}
           {j.type === 'archive' && !['succeeded', 'cancelled'].includes(j.status) && (
-            <button
+            <button type="button"
               onClick={() =>
                 void core
                   .command<AuxJob>('cancel_archive', { job_id: j.id })
@@ -223,7 +225,7 @@ export function AuxJobs({
                   .catch(e => setError(errorText(e)))
               }
             >
-              {j.status === 'failed' ? '放弃并释放引用' : '取消'}
+              {j.status === 'failed' ? '移除失败任务' : '取消'}
             </button>
           )}
         </div>
@@ -267,7 +269,10 @@ export function ImportRecordForm({
   }
 
   return (
-    <div className="import-record-form">
+    <form className="import-record-form" onSubmit={e => {
+      e.preventDefault();
+      if (!disabled && !busy && file.trim()) void submit();
+    }}>
       <p className="subtle">
         另存本地副本，保留来源，不覆盖已有记录。
       </p>
@@ -284,7 +289,7 @@ export function ImportRecordForm({
         来源重复时另存副本
       </label>
       <div className="actions">
-        <button
+        <button type="button"
           disabled={disabled || busy}
           onClick={() =>
             void core
@@ -297,13 +302,14 @@ export function ImportRecordForm({
         >
           选择数据包
         </button>
-        <button disabled={disabled || busy || !file.trim()} onClick={() => void submit()}>
+        <button type="submit" className="primary" disabled={disabled || busy || !file.trim()}
+          aria-busy={busy} aria-describedby="import-help">
           校验并导入
         </button>
       </div>
-      {disabled && <p className="subtle">当前测试或连接状态不允许导入。</p>}
+      <p id="import-help" className="subtle">{disabled ? '当前测试或连接状态不允许导入。' : '选择或填写本地 .aprof 文件后即可导入。'}</p>
       {error && <p role="alert">{error}</p>}
-    </div>
+    </form>
   );
 }
 
@@ -413,14 +419,13 @@ export function RecordActions({
       {message && <p role="status">{message}</p>}
       {(section === 'all' || section === 'metadata') && (
         <section>
-          <h4>记录信息与标签</h4>
-          {record.selected_metrics?.some(id => ['fps', 'frame_interval'].includes(id)) && (
-            <p className="subtle">
-              末次帧图层解析方式 · {record.last_frame_source?.adapter || '未知'}
-              {record.last_frame_source && <> · {record.last_frame_source.layer_name}</>}
-            </p>
-          )}
-          <div className="details-form">
+          {section === 'all' && <h4>记录信息与标签</h4>}
+            {record.last_frame_source?.adapter && (
+              <details className="subtle"><summary>末次帧图层解析方式</summary>
+                {record.last_frame_source.adapter} · {record.last_frame_source.layer_name}
+              </details>
+            )}
+          <div className="details-form two-fields">
             <label>
               名称
               <input maxLength={200} value={name} onChange={e => setName(e.target.value)} />
@@ -432,7 +437,7 @@ export function RecordActions({
           </div>
           <div className="tags-editor">
             <label>
-              标签（回车或逗号添加，最多 50 个）
+              记录标签（回车或逗号添加，最多 50 个）
               <div className="tag-input-row">
                 <input
                   value={tagInput}
@@ -445,6 +450,7 @@ export function RecordActions({
                     else setTagInput(val);
                   }}
                   onKeyDown={e => {
+                    if (e.nativeEvent.isComposing) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       addTagsFromText(tagInput);
@@ -470,41 +476,43 @@ export function RecordActions({
                       aria-label={`移除标签 ${tag}`}
                       onClick={() => setTags(old => old.filter(t => t !== tag))}
                     >
-                      ×
+                      <Icon name="close" />
                     </button>
                   </span>
                 ))}
               </div>
             )}
           </div>
-          <button
-            disabled={busy || !name.trim()}
-            onClick={() =>
-              void run(async () => {
-                const finalTags = tagInput.trim()
-                  ? Array.from(new Set([...tags, tagInput.trim()])).slice(0, 50)
-                  : tags;
-                await core.command('edit_record_metadata', {
-                  record_id: record.id,
-                  expected_metadata_revision: record.metadata_revision,
-                  name: name.trim(),
-                  notes,
-                  tags: finalTags,
-                });
-                setTags(finalTags);
-                setTagInput('');
-                await refresh();
-                setMessage('记录信息已保存，重新导出后可查看更新。');
-              })
-            }
-          >
-            保存记录信息
-          </button>
+          <div className="actions">
+            <button className="primary" type="button"
+              aria-busy={busy} disabled={busy || !name.trim()}
+              onClick={() =>
+                void run(async () => {
+                  const finalTags = tagInput.trim()
+                    ? Array.from(new Set([...tags, tagInput.trim()])).slice(0, 50)
+                    : tags;
+                  await core.command('edit_record_metadata', {
+                    record_id: record.id,
+                    expected_metadata_revision: record.metadata_revision,
+                    name: name.trim(),
+                    notes,
+                    tags: finalTags,
+                  });
+                  setTags(finalTags);
+                  setTagInput('');
+                  await refresh();
+                  setMessage('记录信息已保存，重新导出后可查看更新。');
+                })
+              }
+            >
+              保存记录信息
+            </button>
+          </div>
         </section>
       )}
       {(section === 'all' || section === 'reanalyze') && (
         <section>
-          <h4>重新分析</h4>
+          {section === 'all' && <h4>重新分析</h4>}
           <p className="subtle">
             保留原始数据，生成新版本后需重新导出报告。
             {analysisScene && '仅修订此场景至下一场景的区间。'}
@@ -522,7 +530,7 @@ export function RecordActions({
                 ))}
             </select>
           </label>
-          <div className="details-form">
+          <div className="details-form two-fields">
             <label>
               目标帧率
               <input
@@ -531,7 +539,7 @@ export function RecordActions({
                 max={480}
                 value={fps}
                 onChange={e => setFps(e.target.value)}
-                placeholder="未知"
+                placeholder="例如 60"
               />
             </label>
             <label>
@@ -543,33 +551,35 @@ export function RecordActions({
               </select>
             </label>
           </div>
-          <button
-            disabled={blocked}
-            onClick={() =>
-              void run(async () => {
-                await core.command('reanalyze_record', {
-                  record_id: record.id,
-                  expected_analysis_revision: record.analysis_revision,
-                  target_fps: fps ? Number(fps) : null,
-                  update_expectation: expectation,
-                  ...(analysisScene ? { scene_occurrence_id: analysisScene } : {}),
-                });
-                await refresh();
-                setMessage('新的分析版本已保存。');
-              })
-            }
-          >
-            生成新分析版本
-          </button>
+          <div className="actions">
+            <button className="primary" type="button"
+              aria-busy={busy} disabled={blocked}
+              onClick={() =>
+                void run(async () => {
+                  await core.command('reanalyze_record', {
+                    record_id: record.id,
+                    expected_analysis_revision: record.analysis_revision,
+                    target_fps: fps ? Number(fps) : null,
+                    update_expectation: expectation,
+                    ...(analysisScene ? { scene_occurrence_id: analysisScene } : {}),
+                  });
+                  await refresh();
+                  setMessage('新的分析版本已保存。');
+                })
+              }
+            >
+              生成新分析版本
+            </button>
+          </div>
         </section>
       )}
       {(section === 'all' || section === 'archive') && (
         <section>
-          <h4>导出可导入数据包</h4>
+          {section === 'all' && <h4>导出可导入数据包</h4>}
           <p className="subtle">所选指标和必要原始数据将另存到 reports 子目录。</p>
           <div className="actions">
-            <button
-              disabled={busy}
+            <button className="primary" type="button"
+              aria-busy={busy} disabled={busy}
               onClick={() =>
                 void run(async () => {
                   const r = await core.command<{ job_id: string }>('export_archive', {
@@ -585,16 +595,25 @@ export function RecordActions({
         </section>
       )}
       {(section === 'all' || section === 'move') && (
-        <section>
-          <h4>本地记录维护</h4>
+        <form onSubmit={e => {
+          e.preventDefault();
+          if (blocked || !destination.trim()) return;
+          void run(async () => {
+            const r = await core.command<{ job_id: string }>('move_record', {
+              record_id: record.id, destination_dir: destination.trim(),
+            });
+            await register(r.job_id, 'maintenance');
+          });
+        }}>
+          {section === 'all' && <h4>测试记录维护</h4>}
           <p className="subtle">维护期间暂停接受新测试。正在导出引用的记录不能移动或删除。</p>
           <label>
             迁移到本地目录
             <input value={destination} onChange={e => setDestination(e.target.value)} />
           </label>
           <div className="actions">
-            <button
-              disabled={blocked}
+            <button type="button"
+              aria-busy={busy} disabled={blocked}
               onClick={() =>
                 void run(async () => {
                   const p = await core.chooseDirectory();
@@ -604,23 +623,12 @@ export function RecordActions({
             >
               选择迁移目录
             </button>
-            <button
-              disabled={blocked || !destination.trim()}
-              onClick={() =>
-                void run(async () => {
-                  const r = await core.command<{ job_id: string }>('move_record', {
-                    record_id: record.id,
-                    destination_dir: destination.trim(),
-                  });
-                  await register(r.job_id, 'maintenance');
-                })
-              }
-            >
+            <button className="primary" type="submit" aria-busy={busy} disabled={blocked || !destination.trim()}>
               校验并迁移记录
             </button>
             {section === 'all' && (
-              <button className="danger-button" disabled={blocked} onClick={() => void reviewDelete()}>
-                删除本地记录
+              <button type="button" className="danger-button" aria-busy={busy} disabled={blocked} onClick={() => void reviewDelete()}>
+                删除测试记录
               </button>
             )}
           </div>
@@ -628,11 +636,11 @@ export function RecordActions({
             <div className="notice warning">
               <span>
                 确认删除“{record.name}”？此操作移除本地原始记录和保留的恢复版本；已经导出的报告保留。当前占用{' '}
-                {formatBytes(diskUsage.disk_bytes)}，{diskUsage.file_count} 个文件，含{' '}
-                {diskUsage.retained_version_count} 个保留版本。
+                {formatBytes(diskUsage.disk_bytes)}，{diskUsage.file_count} 个文件
+                {diskUsage.retained_version_count > 0 && `，含 ${diskUsage.retained_version_count} 个保留版本`}。
               </span>
-              <button
-                disabled={blocked}
+              <button type="button"
+                aria-busy={busy} disabled={blocked}
                 onClick={() =>
                   void run(async () => {
                     const r = await core.command<{ job_id: string }>('delete_record', {
@@ -647,10 +655,10 @@ export function RecordActions({
               >
                 确认删除这条记录
               </button>
-              <button onClick={() => setConfirmDelete(false)}>保留记录</button>
+              <button type="button" onClick={() => setConfirmDelete(false)}>保留记录</button>
             </div>
           )}
-        </section>
+        </form>
       )}
     </>
   );

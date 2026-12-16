@@ -12,15 +12,14 @@
 }
 .workstation .workstation-topbar :is(nav button,button.diag-nav).selected{background:var(--hover);color:var(--ink);border:0}
 .workstation .global-session{display:block;color:var(--success);font-variant-numeric:tabular-nums}
-@media(max-width:760px){
+@media(max-width:960px){
   .workstation .workstation-brand span{display:none}
   .workstation .workstation-topbar nav{gap:2px}
   .workstation .workstation-topbar .workstation-brand{margin:0}
 }
-.workstation .workstation-status button{min-height:24px}
-.workstation .workbench{background:var(--base)}
+.workstation .workstation-status button{min-height:28px;padding:3px 7px;background:transparent;border:0}
 .workstation .session-toolbar{
-  padding:12px var(--gutter);min-height:72px;gap:var(--gap);background:transparent;
+  padding:10px var(--gutter);min-height:60px;gap:var(--gap);background:transparent;border:0;
   flex-wrap:wrap;max-height:30vh;overflow:auto;scrollbar-width:thin
 }
 .session-toolbar .session-heading{flex:1 1 185px;margin:0;min-width:0}
@@ -28,8 +27,8 @@
 .workstation .session-heading>span,.workstation .result-meta-strip{color:var(--muted);font-size:12px}
 .workstation .session-heading>span{display:block;white-space:normal}
 .workstation .session-toolbar :is(button:not(.text-button),.floating-panel-trigger){min-height:36px}
-.workstation .session-toolbar .primary,.workstation .capture-action-group .danger-button{
-  min-height:44px!important; padding-inline:20px;border-radius:14px
+.workstation .session-toolbar button.primary,.workstation .capture-action-group .danger-button{
+  min-height:40px; padding-inline:18px;border-radius:12px
 }
 .workstation .limit-note{font-size:12px;max-width:100%;overflow-wrap:anywhere}
 .export-panel .export-label-list{max-height:144px;overflow:auto}
@@ -41,24 +40,24 @@
 .export-panel legend{overflow-wrap:anywhere;max-width:100%}
 .limit-note,.workstation .notice.warning {color:var(--warning)}
 .workstation .workspace-notices:not(:empty){max-height:22vh;overflow:auto;flex-shrink:0}
-.workstation .panel{border:0;box-shadow:none;border-radius:0;background:transparent;padding:0}
+.workstation .panel:not(.surface-card){border:0;box-shadow:none;border-radius:0;background:transparent;padding:0}
 .workstation .panel h3,.floating-panel h3{font-size:14px;color:var(--ink);margin:0}
 .workstation .step{font:600 13px var(--number);color:var(--blue);margin-right:12px}
 .workstation button.text-button{color:var(--blue);background:none}
 .workstation .prepare-layout{flex:1;min-height:0;overflow:hidden}
 .prepare-layout .target-fields {
   display:grid;height:100%;min-height:0;grid-template-columns:var(--target-width,370px) minmax(0,1fr);
-  grid-template-rows:minmax(0,1fr) auto;column-gap:var(--gutter);padding:0 var(--gutter)
+  grid-template-rows:minmax(0,1fr) auto;gap:12px;padding:0 var(--gutter) 12px
 }
-.target-column {grid-area:1/1/-1/2;overflow:auto;padding:18px 10px 16px 2px}
+.target-column {grid-area:1/1/-1/2;overflow:auto;padding:14px 16px}
 .panel-divider{
   position:relative;z-index:5;touch-action:none;user-select:none;
   display:grid;place-items:center;color:var(--muted)
 }
-.panel-divider::before,.panel-divider::after{content:"";grid-area:1/1;border-radius:3px}
+.panel-divider::before,.panel-divider::after{content:"";grid-area:1/1;border-radius:8px}
 .panel-divider[hidden]{display:none}
-.panel-divider::before{background:var(--stroke)}
-.panel-divider::after{background:currentColor}
+.panel-divider::before{background:transparent}
+.panel-divider::after{background:color-mix(in srgb, var(--p-ink) 22%, transparent)}
 .target-divider{grid-area:1/1/-1/2;justify-self:end;width:12px;transform:translateX(100%);cursor:col-resize}
 .target-divider::before{width:1px;height:100%}
 .target-divider::after{width:3px;height:36px}
@@ -66,7 +65,8 @@
 .history-divider::before{width:100%;height:1px}
 .history-divider::after{width:42px;height:3px}
 .panel-divider:is(:hover,:focus-visible,[data-dragging=true]){color:var(--blue);background:#5c94fa12}
-.panel-divider:is(:hover,:focus-visible,[data-dragging=true])::before{background:currentColor}
+.panel-divider:is(:hover,:focus-visible,[data-dragging=true])::before,
+.panel-divider:is(:hover,:focus-visible,[data-dragging=true])::after{background:currentColor}
 .workstation .panel-divider:focus-visible{outline-offset:-2px}
 .app-picker{position:relative;margin:8px 0}
 .app-picker input{padding-right:38px;text-overflow:ellipsis}
@@ -101,12 +101,11 @@
 .target-column .details-form{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 .target-column :is(.details-form label,.compact-field){min-width:0;display:grid;gap:5px;color:var(--muted);font-size:12px}
 .target-column .compact-field{margin:8px 0}
-.prepare-layout .capture-panel{min-height:0;min-width:0;padding:18px 0 8px;display:flex;flex-direction:column;gap:8px;overflow:auto}
-.prepare-layout .presets{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 4px}
+.prepare-layout .capture-panel{min-height:0;min-width:0;padding:14px 16px;display:flex;flex-direction:column;gap:8px;overflow:auto}
 .prepare-layout .capability-list{overflow:auto;min-height:100px;flex:1;display:block;scrollbar-gutter:stable}
 .prepare-layout .capability{
   display:grid;grid-template-columns:20px minmax(0,1fr) auto;
-  align-items:center;gap:8px;padding:7px 4px;min-height:42px;border:0;border-bottom:1px solid var(--line);
+  align-items:center;gap:8px;padding:6px 8px;min-height:38px;border:0;border-bottom:1px solid var(--line);
   background:none;line-height:1.4;margin:0;color:var(--ink);font-size:13px
 }
 .prepare-layout .capability:hover{background:var(--rest)}
@@ -116,25 +115,54 @@
   display:grid;grid-template-columns:20px auto 1fr;align-items:center;gap:8px;
   min-height:42px;padding:7px 4px;list-style:none;color:var(--blue)
 }
-.more-metrics>summary::before{
-  content:"";justify-self:center;width:7px;height:7px;
-  border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)
-}
-.more-metrics[open]>summary::before{transform:translateY(-2px) rotate(45deg)}
+.more-metrics>summary svg { transform:rotate(-90deg) }
+.more-metrics[open]>summary svg { transform:none }
 .more-metrics>summary small{font-size:12px;font-weight:400}
 .more-metrics>summary:hover{background:var(--rest)}
 .more-metrics>summary:active{background:var(--press)}
 .prepare-layout .more-metrics>summary:focus-visible{outline-offset:-2px}
-.setup-actions{display:flex;align-items:center;gap:var(--gap);flex-wrap:wrap;padding:12px 2px;border-top:1px solid var(--line)}
+.setup-actions{display:flex;align-items:center;gap:var(--gap);flex-wrap:wrap;padding:12px 16px}
 .setup-actions .inline-choice{margin-right:auto;display:flex;align-items:center;gap:8px}
-body .floating-panel{background:var(--surface);color:var(--ink);border:1px solid var(--stroke);border-radius:16px;box-shadow:0 10px 28px #0005}
-body .floating-panel>header{background:var(--surface);border-color:var(--line);color:var(--ink)}
-body .floating-panel:is(.threshold-group,.attachments-options,.advanced-options,.local-templates){width:min(660px,95vw);max-height:min(640px,90vh);padding:0;margin:0}
-.floating-panel :is(.threshold-settings,.attachment-settings,.advanced-options-body){display:grid;gap:12px}
-.floating-panel .threshold-settings fieldset{display:grid;grid-template-columns:1.5fr 1fr 1fr auto;gap:10px;min-width:0;align-items:end;border:0;border-top:1px solid var(--line);padding:12px 0}
-.floating-panel .threshold-settings label{min-width:0}
-.floating-panel :is(.threshold-settings,.attachment-settings) :is(input,select){width:100%;display:block}
-.floating-panel .export-source{padding:4px 0 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.floating-panel .export-source p{margin:2px 0;font-weight:600}
-.floating-panel .export-panel>button{position:sticky;bottom:0}
-body :is(.confirm-dialog,.exit-dialog){border-radius:var(--dialog);background:var(--surface);color:var(--ink);border:1px solid var(--stroke)}
+.dialog-body :is(.threshold-settings,.attachment-settings,.advanced-options-body){display:grid;gap:12px}
+.dialog-body .threshold-settings fieldset{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) auto;gap:10px;min-width:0;align-items:end;border:0;border-top:1px solid var(--line);padding:12px 0}
+.dialog-body .threshold-settings label{min-width:0}
+.dialog-body :is(.threshold-settings,.attachment-settings) :is(input,select){width:100%;display:block}
+.export-source p{margin:2px 0;font-weight:600}
+
+.workstation .target-column .panel { margin-bottom: 0 }
+.target-fields .panel.capture-panel { margin: 0; box-shadow: none }
+.workstation .target-column .details-form label { grid-column: auto }
+.workstation .session-toolbar :is(.inspector-toggle,.capture-action-group button) { flex-shrink: 0 }
+.workstation-topbar .global-session { overflow: hidden; text-overflow: ellipsis }
+.workstation .workstation-topbar :is(nav button,button.diag-nav).selected {
+  background: var(--material-selected); color: var(--p-select-ink); box-shadow: var(--material-inner)
+}
+.workstation .workstation-topbar :is(nav button,button.diag-nav):hover { background: var(--hover); color: var(--ink) }
+.workstation .workstation-status button:hover { background: var(--hover) }
+.workstation .workstation-status .status-indicator { overflow: hidden; min-width: 0; white-space: nowrap }
+.status-indicator > span:last-child { text-overflow: ellipsis; overflow: hidden }
+.workstation .workstation-status :is(button,.status-jobs-slot) { flex-shrink: 0 }
+.workstation .workstation-status .job-badge { display: inline-block }
+.result-meta-strip > span + span::before { content: "·"; margin-right: 8px; color: var(--muted) }
+.result-meta-strip > .micro-badge::before { content: none }
+@media (max-width:960px) {
+  .workstation .workstation-topbar .global-session { min-width:0 }
+
+  .target-fields > .surface-card { flex: none }
+}
+@media (max-width:640px) {
+  .workstation .workstation-topbar, .workstation .workstation-status { gap: 3px; padding-inline: 6px }
+  .workstation .workstation-topbar :is(nav button,button.diag-nav) { padding-inline: 6px; font-size: 12px; max-width: none }
+  .workstation .workstation-topbar > button:not(.diag-nav) { display:none }
+  .workstation .workstation-topbar .global-session { visibility:hidden; width:0 }
+  .workstation-topbar :is(nav,button.diag-nav) .ui-icon { display: none }
+  .target-column, .prepare-layout .capture-panel { padding: 12px }
+  .dialog-body .threshold-settings fieldset { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .workstation .workstation-status button { font-size: 11px; padding-inline: 3px }
+}
+
+.workstation .workstation-topbar :is(nav button,button.diag-nav).selected:hover { background:var(--selected) }
+.workstation .session-toolbar .capture-action-group button { min-height:40px; border-radius:12px }
+.workstation .workspace-notices:not(:empty) { margin:0 var(--gutter) 10px; border-radius:12px }
+.target-column .app-picker button { border:0 }
+.workstation .session-toolbar .text-button { min-width:28px }

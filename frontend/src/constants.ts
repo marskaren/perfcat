@@ -2,29 +2,34 @@ export type PageId = 'prepare' | 'history' | 'compare' | 'diagnostics';
 
 export const isToolJank = (id: string) => id === 'tool_jank' || id === 'tool_big_jank';
 
-export const names: Record<string, string> = {
-  battery_current: '整机电池净电流',
-  battery_voltage: '电池电压',
-  battery_power: '整机电池侧净功率',
-  battery_charge: '整机电池侧累计电荷',
-  battery_energy: '整机电池侧累计能耗',
-  thermal: '热传感器与热限制等级',
-  battery: '电池状态（电量 / 温度 / 充电）',
-  cpu_frequency: 'CPU 逐核频率',
-  system_network: '整机各接口流量',
-  fps: '显示 FPS',
-  frame_interval: '显示帧间隔',
-  slow_frames: '工具慢帧',
-  long_frames: '长帧（超过 100 ms）',
-  system_jank: '系统 Jank',
-  tool_jank: 'Jank（帧间隔算法）',
-  tool_big_jank: 'BigJank（帧间隔算法）',
-  app_cpu: 'App 主进程 CPU（单核等效）',
-  app_cpu_normalized: 'App 主进程 CPU（整机占比）',
-  system_cpu: '整机 CPU',
-  app_rss: 'App 主进程 RSS',
-  app_pss: 'App 主进程 PSS',
+export const metrics: Record<string, [label: string, unit: string]> = {
+  fps: ['画面帧率', 'FPS'],
+  frame_interval: ['帧间隔', 'ms'],
+  app_rss: ['应用内存 RSS', 'MiB'],
+  battery: ['电池状态', '% / °C'],
+  battery_current: ['电池净电流', 'mA'],
+  system_network: ['整机网络流量', 'B/s'],
+
+  slow_frames: ['慢帧次数', '次'],
+  tool_jank: ['卡顿 (Jank)', '次'],
+  tool_big_jank: ['严重卡顿 (BigJank)', '次'],
+  app_cpu: ['应用 CPU（单核）', '%'],
+  system_cpu: ['整机 CPU', '%'],
+  app_cpu_normalized: ['应用 CPU（整机占比）', '%'],
+  app_pss: ['应用内存 PSS', 'MiB'],
+  long_frames: ['长帧次数 (>100ms)', '次'],
+  system_jank: ['系统 Jank', '次'],
+  battery_voltage: ['电池电压', 'V'],
+  battery_power: ['电池功率', 'mW'],
+  battery_charge: ['累计耗电量', 'mAh'],
+  battery_energy: ['累计能耗', 'mWh'],
+  thermal: ['温控状态', '°C / 等级'],
+  cpu_frequency: ['CPU 核心频率', 'MHz'],
 };
+
+export const names: Record<string, string> = Object.fromEntries(
+  Object.entries(metrics).map(([id, [name]]) => [id, name]),
+);
 
 export function capabilityTiming(id: string, period: number, unit: string) {
   if (['fps', 'frame_interval', 'slow_frames', 'long_frames', 'system_jank', 'tool_jank', 'tool_big_jank'].includes(id))

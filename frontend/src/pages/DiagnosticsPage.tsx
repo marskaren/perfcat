@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Icon } from '../ui/icons';
+import { useRef, useCallback, useEffect, useState } from 'react';
 import { errorText } from '../bridge';
 import type { AdbStatus, CoreBridge, DiagnosticsBundleResult } from '../bridge';
 import type { Device, HostStatus, Session, Snapshot } from '../protocol';
-import { capabilityTiming } from '../constants';
+import { capabilityTiming, metrics } from '../constants';
 import { SaveDirectory } from '../SaveDirectory';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
@@ -131,35 +132,64 @@ export function DiagnosticsPage({
 
   const showCapabilities = deviceOnline && !!s?.target && (s?.capabilities?.length ?? 0) > 0;
 
+  const [current, setCurrent] = useState(0);
+  const scroll = useRef<HTMLDivElement>(null);
+  const selectedPosition = useRef<number | null>(null);
+  useEffect(() => {
+    const root = scroll.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+    const sections = [...root.querySelectorAll<HTMLElement>('[id^="settings-"]')];
+    // Keep a clicked short section selected when scrolling stops at the bottom.
+    const update = () => {
+      if (root.scrollTop === selectedPosition.current) return;
+      selectedPosition.current = null;
+      if (root.scrollTop > 0 && root.scrollTop + root.clientHeight >= root.scrollHeight - 1) {
+        setCurrent(sections.length - 1);
+        return;
+      }
+      const top = root.getBoundingClientRect().top + 48;
+      const index = sections.findIndex(section => section.getBoundingClientRect().bottom > top);
+      setCurrent(index < 0 ? sections.length - 1 : index);
+    };
+    const observer = new IntersectionObserver(update, { root, threshold: [0, 0.5, 1] });
+    sections.forEach(section => observer.observe(section));
+    root.addEventListener('scroll', update, {passive:true});
+    return () => {
+      root.removeEventListener('scroll', update);
+      observer.disconnect();
+    };
+  }, []);
   return (
-    <div className="diagnostics-scroll">
+    <div ref={scroll} className="diagnostics-scroll">
       <div className="settings-index">
         <h2 ref={headingRef} tabIndex={-1}>设置与诊断</h2>
         <nav aria-label="设置分类">
           {['数据保存','连接与服务','能力详情','技术诊断'].map((name,index) => (
-            <button key={name} onClick={() => {
+            <button type="button" key={name} aria-current={current === index ? 'location' : undefined} onClick={() => {
+              setCurrent(index);
               const section = document.getElementById('settings-' + index);
               if (section instanceof HTMLDetailsElement) section.open = true;
               section?.scrollIntoView({block:'start'});
+              selectedPosition.current = scroll.current?.scrollTop ?? null;
               section?.focus({preventScroll:true});
             }}>{name}</button>
           ))}
         </nav>
       </div>
-      <div className="settings-sections">
+      <div className="settings-sections surface-card top-lit-frame">
         <div id="settings-0" tabIndex={-1}>
       <SaveDirectory core={core} disabled={running || !connected} current={s?.save_directory} />
         </div>
       <section id="settings-1" tabIndex={-1} className="panel">
         <div className="diag-card-head">
-          <h3>连接与保存状态</h3>
+          <h3>连接与服务</h3>
           {lastRefreshedAt && <span className="subtle">最近刷新：{lastRefreshedAt}</span>}
         </div>
         <div className="actions diag-actions">
-          <button type="button" disabled={refreshing} onClick={() => void handleRefreshStatus()}>
+          <button type="button" aria-busy={refreshing} disabled={refreshing} onClick={() => void handleRefreshStatus()}>
             {refreshing ? '刷新中…' : '刷新状态'}
           </button>
-          <button type="button" disabled={adbLoading} onClick={() => void checkAdb()}>
+          <button type="button" aria-busy={adbLoading} disabled={adbLoading} onClick={() => void checkAdb()}>
             {adbLoading ? '检测 ADB…' : 'ADB 状态'}
           </button>
         </div>
@@ -232,7 +262,7 @@ export function DiagnosticsPage({
               aria-controls="cleanup-help"
               onClick={() => setShowCleanupHelp(value => !value)}
             >
-              ?
+              <Icon name="help" />
             </button>
           </dt>
           <dd>
@@ -274,7 +304,7 @@ export function DiagnosticsPage({
           <h4>维护</h4>
           <button
             type="button"
-            disabled={running || restarting}
+            aria-busy={restarting} disabled={running || restarting}
             title={running ? '请先结束当前测试' : '重启本地采集服务（不续采旧测试）'}
             onClick={() => setConfirmRestartOpen(true)}
           >
@@ -282,7 +312,7 @@ export function DiagnosticsPage({
           </button>
           <button
             type="button"
-            disabled={exportingBundle}
+            aria-busy={exportingBundle} disabled={exportingBundle}
             onClick={() => setConfirmExportOpen(true)}
           >
             {exportingBundle ? '打包中…' : '导出诊断日志包'}
@@ -304,7 +334,7 @@ export function DiagnosticsPage({
               <tbody>
                 {s!.capabilities.map(c => (
                   <tr key={c.id}>
-                    <td>{c.name}</td>
+                  <td>{metrics[c.id]?.join(" · ") ?? c.name}</td>
                     <td>{c.source || '未确定'}</td>
                     <td>{c.available ? c.id === 'fps' ? capabilityTiming(c.id, c.period_ms, c.unit) : '可用' : c.reason}</td>
                   </tr>
@@ -318,7 +348,7 @@ export function DiagnosticsPage({
       </section>
       <details className="panel" id="settings-3" tabIndex={-1}>
         <summary>技术诊断</summary>
-        <p>版本 0.1.0 · 需求基线 1.2 · 协议 1</p>
+        <p>版本 0.1.0 · 协议 v1</p>
         <pre>
           {JSON.stringify(
             {

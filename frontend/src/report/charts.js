@@ -1,6 +1,10 @@
 import {element,number,metricTitle} from './format.js';
-const colors=['#5c94fa','#4cdb90'];
-export function drawChart(canvas,series,domain,{axis='stitched',label='',unit='',cursor=null,height=190,software=false,pixelRatio=null}={}){
+const palettes = {
+  dark: { axis: '#9DAAC3', grid: '#1E273B', single: ['#5C94FA'], comparison: ['#AD8FFF', '#77A9FF'] },
+  light: { axis: '#4F5F79', grid: '#C9D2E4', single: ['#2856B9'], comparison: ['#6541BA', '#2856B9'] },
+};
+export function drawChart(canvas,series,domain,{axis='stitched',label='',unit='',cursor=null,height=190,software=false,pixelRatio=null,theme='dark'}={}){
+  const palette = palettes[theme];
   const ratio=pixelRatio??window.devicePixelRatio??1,width=Math.max(280,canvas.clientWidth||1000);
   canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);canvas.style.height=`${height}px`;
   const ctx=canvas.getContext('2d',{willReadFrequently:software});ctx.scale(ratio,ratio);ctx.clearRect(0,0,width,height);
@@ -15,9 +19,10 @@ export function drawChart(canvas,series,domain,{axis='stitched',label='',unit=''
     if(rawMin>=0&&min<0)min=0;
   }
   const x=t=>pad.left+(t-domain[0])/Math.max(.000001,domain[1]-domain[0])*w,y=v=>pad.top+(max-v)/(max-min)*h;
-  ctx.font='11px "Segoe UI","Microsoft YaHei",sans-serif';ctx.fillStyle='#b8b8b8';ctx.strokeStyle='#343434';ctx.lineWidth=1;
+  ctx.font='11px "Segoe UI","Microsoft YaHei",sans-serif';ctx.fillStyle=palette.axis;ctx.strokeStyle=palette.grid;ctx.lineWidth=1;
   for(let i=0;i<=4;i++){const line=pad.top+i*h/4;ctx.beginPath();ctx.moveTo(pad.left,line);ctx.lineTo(width-pad.right,line);ctx.stroke();if(values.length)ctx.fillText(number(max-i*(max-min)/4),2,line+4);}
   for(let i=0;i<=4;i++){const t=domain[0]+i*(domain[1]-domain[0])/4;ctx.fillText(`${number(t)}s`,Math.min(width-64,x(t)-16),height-7);}
+  const colors = series.length > 1 ? palette.comparison : palette.single;
   series.forEach((s,index)=>{
     if(axis==='stitched'&&s.segments?.length>1){ctx.strokeStyle=colors[index%colors.length];ctx.setLineDash([2,4]);ctx.beginPath();for(const boundary of s.segments.slice(1))if(boundary.x>=domain[0]&&boundary.x<=domain[1]){ctx.moveTo(x(boundary.x),pad.top);ctx.lineTo(x(boundary.x),height-pad.bottom);if(s.segments.length<=12){ctx.fillStyle=ctx.strokeStyle;ctx.fillText(`${index?'B':'A'} 拼接断点`,x(boundary.x)+3,pad.top+12+index*14);}}ctx.stroke();}
     ctx.strokeStyle=s.color||colors[index%colors.length];ctx.lineWidth=1.5;ctx.setLineDash(s.dashed?[5,3]:[]);let previous;
@@ -28,8 +33,8 @@ export function drawChart(canvas,series,domain,{axis='stitched',label='',unit=''
       previous=point;
     }
   });ctx.setLineDash([]);
-  if(!values.length){ctx.fillStyle='#b8b8b8';ctx.font='14px "Microsoft YaHei",sans-serif';ctx.fillText('当前查看范围无有效数据',pad.left+16,pad.top+h/2);}
-  if(cursor!==null&&cursor>=domain[0]&&cursor<=domain[1]){ctx.strokeStyle='#aaa';ctx.beginPath();ctx.moveTo(x(cursor),pad.top);ctx.lineTo(x(cursor),height-pad.bottom);ctx.stroke();}
+  if(!values.length){ctx.fillStyle=palette.axis;ctx.font='14px "Microsoft YaHei",sans-serif';ctx.fillText('当前查看范围无有效数据',pad.left+16,pad.top+h/2);}
+  if(cursor!==null&&cursor>=domain[0]&&cursor<=domain[1]){ctx.strokeStyle=palette.axis;ctx.beginPath();ctx.moveTo(x(cursor),pad.top);ctx.lineTo(x(cursor),height-pad.bottom);ctx.stroke();}
   return {left:pad.left,right:width-pad.right,width,domain};
 }
 export class Charts{

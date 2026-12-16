@@ -39,7 +39,7 @@ export function ReportSelection({core,detail,comparison,recordA,value,onChange}:
      <div className="actions">
        <button type="button" aria-pressed={current.mode==='all'} onClick={()=>onChange({...value,[key]:all(d)})}>全程</button>
        <button type="button" onClick={()=>change(key,d,[],false)}>清空</button>
-       {current.mode!=='all'&&<small>{ids.length} 个 Label{unlabeled?' + 未标记':''}</small>}
+       {current.mode!=='all'&&<small>{ids.length} 个分段{unlabeled?' + 未标记':''}</small>}
      </div>
      <div className="export-label-list">
        {labels.map(({id,name,interval},i)=>
@@ -56,7 +56,7 @@ export function ReportSelection({core,detail,comparison,recordA,value,onChange}:
  };
  return <section>
    <label className="inline-choice"><input type="checkbox" checked={value.enabled}
-     onChange={e=>onChange({...value,enabled:e.target.checked,b:all(detail),a:a?all(a):undefined})}/>选择报告打开时的 Label</label>
+     onChange={e=>onChange({...value,enabled:e.target.checked,b:all(detail),a:a?all(a):undefined})}/>选择报告打开时的场景分段 (Label)</label>
    {value.enabled&&<>
      <label>报告包含的数据
        <select value={value.selectedOnly?'selected':'all'} onChange={e=>onChange({...value,selectedOnly:e.target.value==='selected'})}>
@@ -64,7 +64,7 @@ export function ReportSelection({core,detail,comparison,recordA,value,onChange}:
          <option value="selected">分析数据仅含所选区间</option>
        </select>
      </label>
-     {comparison&&(a?side(a,'a'):<p role="status">{error||'正在读取 A 侧 Label…'}</p>)}
+     {comparison&&(a?side(a,'a'):<p role="status">{error||'正在读取 A 侧场景分段…'}</p>)}
      {side(detail,'b')}
    </>}
  </section>;

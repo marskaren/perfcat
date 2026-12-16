@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons';
 import type { ReactNode } from 'react';
 import type { PageId } from '../constants';
 
@@ -39,11 +40,11 @@ export function StatusBar({
         title={saveDirectory || '本地数据目录尚未就绪'}
         onClick={onOpenSaveDirectory}
       >
-        📁 数据目录
+        <Icon name="folder" />数据目录
       </button>
       {running && page !== 'prepare' && (
-        <button onClick={onRequestStop} disabled={!canStop || stopBusy}>
-          结束并保存
+        <button type="button" aria-busy={stopBusy} onClick={onRequestStop} disabled={!canStop || stopBusy}>
+          <Icon name="stop" />结束并保存
         </button>
       )}
       <div className="status-jobs-slot">{jobsSlot}</div>

@@ -38,7 +38,6 @@ export function JobDrawer({
   return (
     <FloatingPanel
       label="后台任务"
-      closeLabel="关闭任务"
       className="job-drawer"
       triggerClassName="status-jobs-button no-chevron"
       open={open}
@@ -68,15 +67,18 @@ export function JobDrawer({
             <div className="export-job" key={j.id}>
               <div>
                 <b>{jobNames[j.status] || '正在处理'}</b>
-                <span className="ellipsis-text" title={j.error || j.display_dir || j.published_dir || j.output_dir}>
-                  {j.error || j.display_dir || j.published_dir || j.output_dir}
-                </span>
+                {j.error ? <p role="alert">{j.error}</p> : (
+                  <span className="ellipsis-text" title={j.display_dir || j.published_dir || j.output_dir}>
+                    {j.display_dir || j.published_dir || j.output_dir}
+                  </span>
+                )}
               </div>
-              <progress max={100} value={j.progress} aria-label="导出进度" />
+              {!['failed', 'succeeded', 'cancelled'].includes(j.status) &&
+              <progress max={100} value={j.progress || undefined} aria-label="导出进度" />}
               {j.status === 'succeeded' && (
                 <div className="actions">
                   {(['html', 'excel', 'directory'] as const).map(kind => (
-                    <button key={kind} onClick={() => onOpenExport(j.id, kind)}>
+                    <button type="button" key={kind} onClick={() => onOpenExport(j.id, kind)}>
                       {kind === 'html' ? '打开 HTML' : kind === 'excel' ? '打开 Excel' : '定位文件夹'}
                     </button>
                   ))}
@@ -85,11 +87,11 @@ export function JobDrawer({
               {j.status === 'failed' && (
                 <>
                   <span>原始记录已保留</span>
-                  <button onClick={() => onRetryExport(j.id)}>重试导出</button>
+                  <button type="button" onClick={() => onRetryExport(j.id)}>重试导出</button>
                 </>
               )}
               {!['succeeded', 'cancelled'].includes(j.status) && (
-                <button onClick={() => onCancelExport(j.id)}>
+                <button type="button" onClick={() => onCancelExport(j.id)}>
                   {j.status === 'failed' ? '放弃此导出' : '取消导出'}
                 </button>
               )}

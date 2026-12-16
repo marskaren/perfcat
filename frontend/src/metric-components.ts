@@ -49,5 +49,13 @@ export function validReading(metric?: Metric): metric is Metric & { value: numbe
   return metric?.health === 'valid' && metric.numeric !== false && typeof metric.value === 'number' && Number.isFinite(metric.value);
 }
 export function componentLabels(metrics: Record<string, {label?: string;unit?: string}>, labels: Record<string,string>) {
-  return {...labels, ...Object.fromEntries(Object.entries(metrics).filter(([,m]) => m.label).map(([id,m]) => [id, `${m.label}${m.unit ? ` (${m.unit})` : ''}`]))};
+  const result = {...labels};
+  for (const [id, metric] of Object.entries(metrics)) {
+    const name = labels[id] || metric.label;
+    if (name) {
+      const suffix = metric.unit ? ' (' + metric.unit + ')' : '';
+      result[id] = suffix && !name.endsWith(suffix) ? name + suffix : name;
+    }
+  }
+  return result;
 }

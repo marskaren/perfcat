@@ -1,3 +1,4 @@
+import { MicroBadge } from './ui/controls';
 import { useState } from 'react';
 import type { Summary } from './protocol';
 import { rangeText, statisticLabels } from './workspace-model';
@@ -84,10 +85,10 @@ export function RangeInspector({
           ? '统计完成'
           : '';
   return (
-    <aside id="range-inspector-panel" className="range-inspector" aria-label="区间统计">
+    <aside id="range-inspector-panel" className="range-inspector surface-card top-lit-frame" aria-label="区间统计">
       <header>
         <strong>{title}</strong>
-        {hasMore && <button className="text-button" aria-expanded={expanded}
+        {hasMore && <button type="button" className="text-button" aria-expanded={expanded}
           onClick={() => setExpanded(v => !v)}>{expanded ? '关键统计' : '全部统计'}</button>}
         {onCollapse && (
           <button type="button" className="text-button" onClick={onCollapse}>
@@ -101,7 +102,7 @@ export function RangeInspector({
         </div>
       ) : (
         <div className="range-identity">
-          {pending && onCancel && <button onClick={onCancel}>取消统计</button>}
+          {pending && onCancel && <button type="button" onClick={onCancel}>取消统计</button>}
           <b>{rangeText(range)}</b>
           {status && <span role="status">{status}</span>}
         </div>
@@ -147,7 +148,7 @@ export function RangeInspector({
                 });
               return (
                 <section className="stat-group" key={id}>
-                  <h3>{m.label || labels[id] || id}</h3>
+                  <h3>{labels[id] || m.label || id}</h3>
                   {!unavailableCount && rows(fields.filter(([key]) => primary.has(key)))}
                   {!unavailableCount && (!live || m.coverage != null) && (
                     <div className="stat-row">
@@ -171,7 +172,7 @@ export function RangeInspector({
                     </div>
                   )}
                   {m.scope === 'whole_device_battery' && (
-                    <p className="subtle">
+                    <details className="subtle"><summary>电池统计口径</summary>
                       整机电池侧；{m.complete ? '区间完整' : '有效区间统计'}。有效{' '}
                       {(Number(m.effective_time_ns ?? 0) / 1e9).toFixed(2)} 秒，未知{' '}
                       {(Number(m.unknown_time_ns ?? 0) / 1e9).toFixed(2)} 秒，供电排除{' '}
@@ -186,7 +187,7 @@ export function RangeInspector({
                         )
                         .join(' / ')}
                       {m.resolution_limited ? '；未检测到超过计数器分辨率的变化' : ''}
-                    </p>
+                    </details>
                   )}
                 </section>
               );
@@ -197,7 +198,9 @@ export function RangeInspector({
               {summary.threshold_results.map((v, i) => (
                 <div key={i}>
                   <b>
-                    {v.status === 'passed' ? '通过' : v.status === 'failed' ? '未通过' : '无法判定'} ·{' '}
+                      <MicroBadge tone={v.status}>
+                        {v.status === 'passed' ? '通过' : v.status === 'failed' ? '未通过' : '无法判定'}
+                      </MicroBadge>{' '}
                     {labels[v.rule.metric_id] ?? v.rule.metric_id}
                   </b>
                   <p className="subtle">

@@ -1,3 +1,5 @@
+import { Icon } from './ui/icons';
+import { ModalDialog } from './ui/ModalDialog';
 import { useComparisonSummary } from './hooks/useComparisonSummary';
 import { useStartOperation } from './hooks/useStartOperation';
 import { useBackgroundJobs } from './hooks/useBackgroundJobs';
@@ -36,6 +38,7 @@ import {
   isToolJank,
   lifecycleNames,
   names,
+  metrics as prepareMetrics,
 } from './constants';
 import type { PageId } from './constants';
 import { NoticeBanner } from './components/NoticeBanner';
@@ -47,7 +50,7 @@ import { JobDrawer } from './layout/JobDrawer';
 import { useDeviceTarget } from './hooks/useDeviceTarget';
 import { useHistoryRecords } from './hooks/useHistoryRecords';
 import { recordDurationMs, useCompareSlots } from './hooks/useCompareSlots';
-import { PrepareSidebar, prepareMetrics } from './pages/PrepareWorkspace';
+import { PrepareSidebar } from './pages/PrepareWorkspace';
 import { HistorySidebar } from './pages/HistoryWorkspace';
 import { CompareWorkspace } from './pages/CompareWorkspace';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
@@ -495,7 +498,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           };
       if (exportSelection.enabled) {
         if (!exportSelection.b || (compareState.comparisonExport && !exportSelection.a))
-          throw new Error('请等待两侧 Label 读取完成并选择初始范围');
+          throw new Error('请等待两侧场景分段读取完成并选择初始范围');
         delete payload.interval;
         delete payload.interval_a;
         delete payload.interval_b;
@@ -664,7 +667,9 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           const m = liveMetrics[id];
           if (!validReading(m)) return [];
           const value = `${Number(m.value.toFixed(1))}${m.unit ? ` ${m.unit}` : ''}`;
-          return [{ id, label: m.label || prepareMetrics[id]?.[0] || names[id] || id, value }];
+          const label = id === 'tool_jank' ? 'Jank' : id === 'tool_big_jank' ? 'BigJank'
+            : prepareMetrics[id]?.[0] || m.label || names[id] || id;
+          return [{ id, label, value }];
         }).slice(0, 3)
     : [];
   const setPageInspectorOpen = (next: boolean) => {
@@ -747,65 +752,17 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
 
   return (
     <div className={shellClasses}>
+      <div className="perf-aurora" aria-hidden="true"><i /><i /><i /></div>
+      <a className="skip-link" href="#main">跳过导航</a>
       {state.closeRequested && (
-        <div className="modal-backdrop">
-          <section
-            className="exit-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="exit-title"
-            onKeyDown={e => {
-              if (e.key === 'Escape') core.continueWorking();
-              if (e.key === 'Tab') {
-                const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button,input'));
-                const first = items[0];
-                const last = items[items.length - 1];
-                if (e.shiftKey && document.activeElement === first) {
-                  e.preventDefault();
-                  last?.focus();
-                } else if (!e.shiftKey && document.activeElement === last) {
-                  e.preventDefault();
-                  first?.focus();
-                }
-              }
-            }}
-          >
-            <h2 id="exit-title">退出 PerfCat</h2>
-            <p>
-              {starting ? '启动仍在准备中，退出将取消本次启动。' : running
-                ? '测试仍在进行。结束并确认本地保存后，程序才会退出。'
-                : '退出前处理尚未结束的导出任务。'}
-            </p>
-            {[...jobs, ...auxJobs].some(j => !['succeeded', 'failed', 'cancelled'].includes(j.status)) && (
-              <fieldset>
-                <legend>导出任务</legend>
-                <label>
-                  <input
-                    type="radio"
-                    name="exitMode"
-                    checked={exitMode === 'wait'}
-                    onChange={() => setExitMode('wait')}
-                  />
-                  等待后台任务完成
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="exitMode"
-                    checked={exitMode === 'cancel'}
-                    onChange={() => setExitMode('cancel')}
-                  />
-                  取消导出，等待维护后退出
-                </label>
-              </fieldset>
-            )}
-            <div className="actions">
-              <button autoFocus onClick={() => core.continueWorking()}>
+        <ModalDialog open label="退出 PerfCat" className="exit-dialog" busy={globalBusy === 'exit'}
+          onOpenChange={() => core.continueWorking()} footer={<>
+              <button type="button" data-initial-focus onClick={() => core.continueWorking()}>
                 继续使用
               </button>
-              <button
+              <button type="button"
                 className="primary"
-                disabled={globalBusy === 'exit'}
+                aria-busy={globalBusy === 'exit'} disabled={globalBusy === 'exit'}
                 onClick={() =>
                   void act(
                     'exit',
@@ -834,9 +791,36 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     ? '取消导出并退出'
                     : '完成后退出'}
               </button>
-            </div>
-          </section>
-        </div>
+          </>}>
+            <p>
+              {starting ? '启动仍在准备中，退出将取消本次启动。' : running
+                ? '测试仍在进行。结束并确认本地保存后，程序才会退出。'
+                : '退出前处理尚未结束的导出任务。'}
+            </p>
+            {[...jobs, ...auxJobs].some(j => !['succeeded', 'failed', 'cancelled'].includes(j.status)) && (
+              <fieldset>
+                <legend>导出任务</legend>
+                <label>
+                  <input
+                    type="radio"
+                    name="exitMode"
+                    checked={exitMode === 'wait'}
+                    onChange={() => setExitMode('wait')}
+                  />
+                  等待后台任务完成
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="exitMode"
+                    checked={exitMode === 'cancel'}
+                    onChange={() => setExitMode('cancel')}
+                  />
+                  取消导出，等待维护后退出
+                </label>
+              </fieldset>
+            )}
+        </ModalDialog>
       )}
 
       <ConfirmDialog
@@ -854,7 +838,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
         <p>
           测试名称：{statusSession?.name || '当前测试'} · 已采集 {formatDuration(currentElapsedMs)}
         </p>
-        <p className="subtle">结束后将停止采集并提交本地记录，无法继续追加数据。</p>
+        <p className="subtle">结束后将停止采集并保存测试记录，无法继续追加数据。</p>
       </ConfirmDialog>
 
       <TopBar
@@ -866,12 +850,12 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
       />
 
       {page === 'history' && (
-        <aside id="record-browser" className="record-browser" aria-label="本地记录" hidden={!showList}>
+        <aside id="record-browser" className="record-browser surface-card top-lit-frame" aria-label="测试记录" hidden={!showList}>
           <div className="library-heading">
             <h2>测试记录</h2>
-                <FloatingPanel
+                <ModalDialog
                   label="导入记录"
-                  trigger="+ 导入"
+                  trigger={<><Icon name="plus" />导入</>}
                   className="import-popover"
                   open={importOpen}
                   onOpenChange={setImportOpen}
@@ -886,7 +870,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                       setShowJobs(true);
                     }}
                   />
-                </FloatingPanel>
+                </ModalDialog>
           </div>
               <HistorySidebar
                 core={core}
@@ -951,7 +935,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
         />
       )}
 
-      <main id="main" className="workbench">
+      <main id="main" tabIndex={-1} className="workbench">
         {page !== 'diagnostics' && (
           <div className="session-toolbar">
             {(page === 'history' || (page === 'prepare' && !showingLive)) && activeView ? (
@@ -971,7 +955,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                       : awaitingResult ? '测试已保存' : '测试准备'
                     : page === 'compare'
                       ? 'A / B 对比分析'
-                      : '本地测试记录'}
+                      : '测试记录'}
                 </h2>
                 <span id={showPrepareGuide ? 'prepare-target' : undefined} title={page === 'prepare' ? s?.target?.package ?? undefined : undefined}>
                   {page === 'prepare'
@@ -982,7 +966,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                       ? compareHasBoth
                         ? `A：${compareState.slots.a?.info?.name ?? compareState.slots.a?.recordId} → B：${compareState.slots.b?.info?.name ?? compareState.slots.b?.recordId} · 差值 B − A`
                         : '差值 B − A'
-                      : '本地记录'}
+                      : null}
                 </span>
               </div>
             )}
@@ -1011,8 +995,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
             {page === 'prepare' && !awaitingResult && (showingLive || !activeView) && (
               <div className="capture-action-group">
               {showingLive && !preparing && (
-                <button
-                  className="label-mark-button"
+                <button type="button"
+                  className="label-mark-button" aria-busy={prepareBusy === 'marker'}
                   title={
                     (statusSession?.label_count ?? 0) >= 1000
                       ? '已达到1000个 Label 上限'
@@ -1027,31 +1011,29 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   }
                   onClick={() => void mark()}
                 >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                    <path d="M5 21V3h13l-3 4 3 4H5" />
-                  </svg>
+                  <Icon name="flag" />
                   {prepareBusy === 'marker' ? '正在标点…' : '标点'}
                 </button>
               )}
                 {locked && <span className="toolbar-divider" aria-hidden="true" />}
                 {locked ? (
                   operationPreparing || s?.lifecycle === 'starting' || pendingStart ? (
-                    <button
+                    <button type="button"
                       className="danger-button"
                       onClick={e => {
                         if (e.detail < 2) void cancel();
                       }}
-                      disabled={!state.connected || prepareBusy === 'cancel'}
+                      aria-busy={prepareBusy === 'cancel'} disabled={!state.connected || prepareBusy === 'cancel'}
                     >
-                      取消开始
+                      <Icon name="stop" />取消开始
                     </button>
                   ) : (
-                    <button
+                    <button type="button"
                       className="danger-button"
-                      onClick={requestStop}
+                      aria-busy={prepareBusy === 'stop' || s?.lifecycle === 'saving' || s?.lifecycle === 'stopping'} onClick={requestStop}
                       disabled={!canStop || prepareBusy === 'stop'}
                     >
-                      {s?.lifecycle === 'saving'
+                      <Icon name="stop" />{s?.lifecycle === 'saving'
                         ? '正在保存…'
                         : s?.lifecycle === 'stopping'
                           ? '正在结束…'
@@ -1059,13 +1041,13 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     </button>
                   )
                 ) : (
-                  <button
+                  <button type="button"
                     className="primary"
                     aria-describedby={startReason ? 'prepare-target' : undefined}
                     onClick={() => void start()}
                     disabled={!!startReason}
                   >
-                    开始测试
+                    <Icon name="play" size={18} />开始测试
                   </button>
                 )}
               </div>
@@ -1163,7 +1145,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           {hostError && (
             <NoticeBanner tone="danger">
               <span>{hostError}</span>
-              <button className="text-button" onClick={() => core.clearError()}>
+              <button type="button" className="text-button" onClick={() => core.clearError()}>
                 关闭提示
               </button>
             </NoticeBanner>
@@ -1184,7 +1166,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                     重试
                   </button>
                 )}
-                <button
+                <button type="button"
                   className="text-button"
                   onClick={() => {
                     if (page === 'prepare') deviceTarget.dismissedPrepareError.current = pageError;
@@ -1199,13 +1181,13 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           {comparing && comparisonSummary.error && (
             <NoticeBanner tone="danger">
               <span>B 侧统计读取失败 · {comparisonSummary.error}</span>
-              <button onClick={comparisonSummary.retry}>重新计算统计</button>
+              <button type="button" onClick={comparisonSummary.retry}>重新计算统计</button>
             </NoticeBanner>
           )}
           {page === 'compare' && compareState.slotNotice && (
             <NoticeBanner tone="warning">
               <span>{compareState.slotNotice}</span>
-              <button className="text-button" onClick={() => compareState.setSlotNotice(null)}>
+              <button type="button" className="text-button" onClick={() => compareState.setSlotNotice(null)}>
                 关闭提示
               </button>
             </NoticeBanner>
@@ -1213,12 +1195,12 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
           {!state.connected && (!isConnecting || connectTimedOut) && (
             <NoticeBanner tone="warning">
               <span>{state.host.reason || '正在连接采集服务，恢复后自动确认状态。'}</span>
-              <button onClick={() => void core.start()}>重试连接</button>
+              <button type="button" onClick={() => void core.start()}>重试连接</button>
             </NoticeBanner>
           )}
           {statusSession && s?.lifecycle === 'ended' && s.persistence !== 'committed' && page === 'prepare' && (
             <NoticeBanner tone="warning">
-              <span>测试已结束，保存状态需要确认。请到本地记录校验并恢复。</span>
+              <span>测试已结束，保存状态需要确认。请到测试记录校验并恢复。</span>
             </NoticeBanner>
           )}
           {statusSession?.unobservable_remaining_ms != null && showingLive && (
@@ -1230,7 +1212,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               <button
                 type="button"
                 className="danger-button"
-                onClick={requestStop}
+                aria-busy={prepareBusy === 'stop' || s?.lifecycle === 'saving' || s?.lifecycle === 'stopping'} onClick={requestStop}
                 disabled={!canStop || prepareBusy === 'stop'}
               >
                 立即结束并保存
@@ -1266,7 +1248,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                   }}
                 />
                 {statusSession?.current_label && (
-                  <span className="subtle">当前 Label：{statusSession.current_label.name}</span>
+                  <span className="subtle">当前分段：{statusSession.current_label.name}</span>
                 )}
               </div>
             )}
@@ -1323,26 +1305,28 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
             )}
 
             {exportTargetDetail && (
-              <FloatingPanel
+              <ModalDialog
                 label={
                   compareState.comparisonExport
                     ? 'A/B 比较报告 + 双方原始 Excel'
                     : 'HTML 报告 + 原始 Excel'
                 }
-                closeLabel="收起"
+                busy={exportPending}
                 className="export-overlay"
                 anchorRef={exportTriggerRef}
                 open={showExport}
                 onOpenChange={setShowExport}
               >
                 <div className="export-panel">
+                  {pageError && <p role="alert">{pageError}</p>}
                   <div className="export-source">
                     {compareState.comparisonExport && compareState.slots.a && (
-                      <p>A · {compareState.slots.a.info?.name} · {exportSelection.enabled ? '按 Label 选择' : rangeText(compareState.slots.a.range)}</p>
+                      <p>A · {compareState.slots.a.info?.name} · {exportSelection.enabled ? '按场景分段选择' : rangeText(compareState.slots.a.range)}</p>
                     )}
-                    <p>{compareState.comparisonExport ? 'B · ' : ''}{exportTargetDetail.record.name} · {exportSelection.enabled ? '按 Label 选择' : rangeText(activeAppliedRange)}</p>
+                    <p>{compareState.comparisonExport ? 'B · ' : ''}{exportTargetDetail.record.name} · {exportSelection.enabled ? '按场景分段选择' : rangeText(activeAppliedRange)}</p>
                     <small>每次导出保存到 reports 下的独立文件夹</small>
                   </div>
+                  <hr className="hairline" />
                   <ReportSelection
                     core={core}
                     detail={exportTargetDetail}
@@ -1373,27 +1357,27 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                         !!activeAppliedRange || (compareState.comparisonExport && !!compareState.slots.a?.range),
                         includeShots, includeLogs)}
                     </small>
-                    <button aria-describedby="export-scope" onClick={() => void beginExport()} disabled={exportDisabled} aria-busy={exportPending}>
-                      {exportPending ? '正在提交导出…' : '导出 HTML 与 Excel'}
+                    <button type="button" className="primary" aria-describedby="export-scope" onClick={() => void beginExport()} disabled={exportDisabled} aria-busy={exportPending}>
+                      <Icon name="export" />{exportPending ? '正在提交导出…' : '导出 HTML 与 Excel'}
                     </button>
                   </div>
                   {savedMessage && <p role="status">{savedMessage}</p>}
                 </div>
-              </FloatingPanel>
+              </ModalDialog>
             )}
 
             {showingResult && <CaptureAvailability items={activeDetail?.record.unavailable_metrics} />}
             {awaitingResult ? (
               <section className="prepare-empty-guide" aria-label="读取保存结果">
-                <div className="guide-card">
+                <div className="surface-card top-lit-frame guide-card">
                   <h3>测试已保存</h3>
                   {savedResult.error ? (
                     <>
                       <p role="alert">读取结果失败 · {savedResult.error}</p>
-                      <button className="primary" disabled={!state.connected} onClick={savedResult.retry}>
+                      <button type="button" className="primary" disabled={!state.connected} onClick={savedResult.retry}>
                         重新加载结果
                       </button>
-                      <button onClick={() => setNewTest(true)}>开始新测试</button>
+                      <button type="button" onClick={() => setNewTest(true)}>开始新测试</button>
                     </>
                   ) : <p role="status">{state.connected ? '正在加载测试结果…' : '等待采集服务连接…'}</p>}
                 </div>
@@ -1491,8 +1475,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
               />
               </section>
             ) : showHistoryEmptyMain ? (
-              <section className="prepare-empty-guide" aria-label="历史记录空态">
-                <div className="guide-card history-empty-card">
+              <section className="prepare-empty-guide" aria-label="测试记录空态">
+                <div className="surface-card top-lit-frame guide-card history-empty-card">
                   <h3>还没有已保存的测试记录</h3>
                   <p className="subtle">完成一次性能测试或导入 .aprof 数据包后，即可在此回放曲线并导出报告。</p>
                   <div className="actions">
@@ -1512,19 +1496,19 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 </div>
               </section>
             ) : page === 'history' && !historyView ? (
-              <section className="prepare-empty-guide" aria-label="历史记录状态">
-                <div className="guide-card">
+              <section className="prepare-empty-guide" aria-label="测试记录状态">
+                <div className="surface-card top-lit-frame guide-card">
                   {historyState.historyError ? (
                     <>
-                      <h3>读取历史记录失败</h3>
+                      <h3>读取测试记录失败</h3>
                       <p role="alert">{historyState.historyError}</p>
-                      <button className="primary" disabled={!state.connected}
+                      <button type="button" className="primary" disabled={!state.connected}
                         onClick={() => void historyState.refreshHistory()}>重新加载记录</button>
                     </>
                   ) : <p role="status">{!state.connected ? '等待采集服务连接…'
                     : historyState.historyLoading || historyState.filterChanging || historyBusy === 'record'
                       ? '正在加载记录…' : !historyState.records.length && historyState.hasActiveFilters
-                        ? '请调整筛选条件后选择记录' : '本地记录'}</p>}
+                        ? '请调整筛选条件后选择记录' : '请选择一条测试记录'}</p>}
                 </div>
               </section>
             ) : showCompareEmptyMain || (page === 'compare' && compareViewTab === 'table') ? null : (

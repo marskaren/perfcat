@@ -77,8 +77,11 @@ export function SaveDirectory({
   }
 
   return (
-    <section className="panel">
-      <h3>新测试保存位置</h3>
+    <form className="panel" onSubmit={e => {
+      e.preventDefault();
+      if (!disabled && !busy && path.trim()) void applyPath(path);
+    }}>
+      <h3>数据保存</h3>
       {current && path !== current && <p className="data-path" title={current}>当前目录 · {current}</p>}
       <p className="subtle">已有记录保持原位，可在结果页迁移。新目录须可写且至少有 2 GiB 可用空间。</p>
       <div className="save-dir-row">
@@ -92,7 +95,7 @@ export function SaveDirectory({
           />
         </label>
         <div className="save-dir-inline-actions">
-          <button type="button" disabled={disabled || busy} onClick={() => void browseAndValidate()}>
+          <button type="button" aria-busy={busy} disabled={disabled || busy} onClick={() => void browseAndValidate()}>
             {busy ? '校验中…' : '浏览目录'}
           </button>
           <button
@@ -107,18 +110,17 @@ export function SaveDirectory({
       </div>
       <div className="actions">
         <button
-          type="button"
+          type="submit" aria-busy={busy}
           disabled={disabled || busy || !path.trim()}
-          onClick={() => void applyPath(path)}
         >
           {busy ? '校验中…' : '校验并用于新测试'}
         </button>
-        <button type="button" disabled={disabled || busy} onClick={() => void resetDefault()}>
+        <button type="button" aria-busy={busy} disabled={disabled || busy} onClick={() => void resetDefault()}>
           恢复默认路径
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
-    </section>
+    </form>
   );
 }

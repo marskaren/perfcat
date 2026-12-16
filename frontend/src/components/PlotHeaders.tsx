@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons';
 import { useEffect, useRef, useState } from 'react';
 import { formatAxisName, metricUnits } from '../workspace-model';
 import { chartPalette } from '../ui/chart-theme';
@@ -95,7 +96,7 @@ export function PlotHeaders({ plots, metrics, labels, cell, enlarged, onToggle, 
           }}
           onPointerCancel={cancel} onLostPointerCapture={cancel}
         >
-          {movable && <span aria-hidden="true" className="drag-dots" />}
+          {movable && <Icon name="grip" className="drag-dots" />}
           <span className="ellipsis-text">{title}</span>
           {ids.length > 1 && <span className="subplot-legend" aria-label="同轴曲线图例">
             {ids.map(id => (

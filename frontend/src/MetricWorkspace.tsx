@@ -1,3 +1,4 @@
+import { Icon } from './ui/icons';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Marker } from './protocol';
@@ -131,7 +132,7 @@ export function MetricWorkspace({
   };
 
   return (
-    <section className="metric-workspace" aria-label="连续曲线工作台">
+    <section className="metric-workspace surface-card top-lit-frame" aria-label="连续曲线工作台">
       <div className="chart-scroller">
         <Suspense fallback={<div className="empty-chart">正在加载图表…</div>}>
           <Chart
@@ -150,20 +151,23 @@ export function MetricWorkspace({
       <div className="range-tools">
         <span className="range-selection">
           统计：{rangeText(selection)}
-          {selection && <button aria-label="取消统计选区，恢复全程统计" title="恢复全程统计" onClick={() => select(undefined)}>×</button>}
+          {selection && <button type="button" aria-label="取消统计选区，恢复全程统计" title="恢复全程统计" onClick={() => select(undefined)}><Icon name="close" /></button>}
         </span>
-        {view && zoomed && <button onClick={resetView}>还原缩放</button>}
-        {live && <button onClick={() => setZoom({ scope, follow: !follow, view: undefined })}>
+        {view && zoomed && <button type="button" onClick={resetView}>还原缩放</button>}
+        {live && <button type="button" onClick={() => setZoom({ scope, follow: !follow, view: undefined })}>
           {follow ? '暂停跟随' : '恢复实时跟随'}
         </button>}
         <FloatingPanel label="精确范围" trigger="精确范围" className="range-form">
-          <label>区间起点（秒）<input type="number" min={0} step={0.1} value={from} onChange={e => setFrom(e.target.value)} /></label>
-          <label>区间终点（秒）<input type="number" min={0} step={0.1} value={to} onChange={e => setTo(e.target.value)} /></label>
-          <button onClick={() => {
+          <form className="precise-fields" onSubmit={e => {
+            e.preventDefault();
             const checked = validateCustomRange(from, to, durationMs);
             if (!checked.range) { onError(checked.error ?? '请检查起止时间'); return; }
             select(checked.range);
-          }}>应用区间</button>
+          }}>
+            <label>区间起点（秒）<input type="number" min={0} step={0.1} value={from} onChange={e => setFrom(e.target.value)} /></label>
+            <label>区间终点（秒）<input type="number" min={0} step={0.1} value={to} onChange={e => setTo(e.target.value)} /></label>
+            <button type="submit" className="primary">应用区间</button>
+          </form>
         </FloatingPanel>
       </div>
     </section>

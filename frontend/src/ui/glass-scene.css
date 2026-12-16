@@ -1,0 +1,89 @@
+.perf-aurora {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse min(520px, 55vw) 200px at 50% 0, rgba(92,148,250,0.16), transparent 72%),
+    linear-gradient(180deg, rgba(16,16,18,0.84) 0%, rgba(20,20,24,0.90) 100%), var(--p-canvas);
+}
+.perf-aurora i { position: absolute; filter: blur(110px) }
+.perf-aurora i:nth-child(1) {
+  top: -18%; left: -8%; width: 62%; height: 52%;
+  background: radial-gradient(circle, #2663EB, transparent 72%); opacity: 0.30;
+}
+.perf-aurora i:nth-child(2) {
+  top: -10%; right: -10%; width: 54%; height: 48%;
+  background: radial-gradient(circle, #38BDF7, transparent 70%); opacity: 0.20;
+}
+.perf-aurora i:nth-child(3) {
+  bottom: -22%; left: 20%; width: 58%; height: 50%;
+  background: radial-gradient(circle, #4F45E6, transparent 72%); opacity: 0.18;
+}
+.workstation > :not(.perf-aurora,.panel-divider,.skip-link),
+.report > :is(header,main) { position: relative; z-index: 1 }
+.workstation .workbench { background: transparent }
+.surface-card { position: relative; border: 0; border-radius: 16px; background: var(--p-surface); min-width: 0 }
+.top-lit-frame::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 0.75px;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.08) 44%, rgba(255,255,255,0.04) 100%);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+:is(.workstation-topbar,.report .toolbar) {
+  backdrop-filter: blur(22px) saturate(185%) brightness(1.06);
+  background: linear-gradient(180deg, rgba(8,11,20,0.92), rgba(18,23,36,0.82));
+  border-bottom: 1px solid var(--p-hairline);
+  box-shadow: var(--material-inner);
+}
+.brand-mark {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px;
+  background: linear-gradient(135deg, rgba(92,148,250,0.34), rgba(173,143,255,0.24));
+  border: 0.5px solid rgba(255,255,255,0.24);
+  box-shadow: inset 0 0.5px 0 rgba(255,255,255,0.4), 0 4px 14px rgba(92,148,250,0.22);
+}
+.hairline { height: 1px; background: var(--p-hairline); transform: scaleY(0.5); border: 0; margin: 0; flex: none }
+:is(.floating-panel,.action-menu,.aurora-dialog-shell) {
+  background: var(--material-glass); backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid var(--material-frame); color: var(--p-ink);
+  box-shadow: var(--material-shadow), var(--material-inner);
+}
+.aurora-dialog::backdrop {
+  background: color-mix(in srgb, var(--p-scrim) 64%, transparent);
+  backdrop-filter: blur(8px);
+}
+:root[data-theme="light"] .perf-aurora { background: var(--p-canvas) }
+:root[data-theme="light"] :is(.workstation-topbar,.report .toolbar) { background: var(--material-glass) }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important }
+  button { transform: none !important }
+  progress:indeterminate::-webkit-progress-bar { animation:none }
+}
+@media (prefers-contrast: more) {
+  :root:root { --p-line: var(--p-control-line); --p-muted: var(--p-ink); --p-secondary: var(--p-ink); --material-divider: var(--p-line); --material-frame: var(--p-line) }
+  .perf-aurora { display: none }
+  .surface-card { border: 1px solid var(--p-line) }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .perf-aurora, .top-lit-frame::before { display: none }
+  .surface-card { border: 1px solid var(--p-line) }
+  :is(.workstation-topbar,.report .toolbar,.floating-panel,.action-menu,.aurora-dialog-shell) {
+    backdrop-filter: none; background: var(--p-surface); border: 1px solid var(--p-line); box-shadow: none;
+  }
+  .aurora-dialog::backdrop { backdrop-filter: none }
+}
+@media (forced-colors: active) {
+  :is(button, input, select, textarea, .file-button, .surface-card, .top-lit-frame) { border: 1px solid CanvasText }
+  :is(:focus-visible,[aria-current],[aria-pressed=true],[aria-selected=true],.chosen) { outline: 2px solid Highlight; outline-offset: -2px }
+  select { appearance: auto; background-image: none; padding-right: 12px }
+  input.switch { appearance: auto }
+  input.switch::before { display: none }
+}

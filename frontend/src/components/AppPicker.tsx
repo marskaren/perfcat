@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { AppInfo } from '../protocol';
 
@@ -103,9 +104,7 @@ export function AppPicker({ apps, packageName, foreground, online, disabled, onS
           else { input.current?.focus(); show(); }
         }}
       >
-        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="m3 6 5 5 5-5" stroke="currentColor" strokeWidth="1.6" fill="none" />
-        </svg>
+        <Icon name="chevron" />
       </button>
       {open && (
         <div className="app-options" onMouseDown={event => event.preventDefault()}>

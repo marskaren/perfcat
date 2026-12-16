@@ -1,3 +1,5 @@
+import { ModalDialog } from './ui/ModalDialog';
+import { SearchField } from './ui/SearchField';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CoreBridge } from './bridge';
 import { errorText } from './bridge';
@@ -62,6 +64,9 @@ export function AttachmentPanel({
   const [pending, setPending] = useState(false);
   const errorRef = useRef(onError);
   errorRef.current = onError;
+  const requestId = useRef(0);
+  const previewIndex = useRef<HTMLSpanElement>(null);
+  const [logsLoaded, setLogsLoaded] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const screenshots = useMemo(
@@ -74,6 +79,10 @@ export function AttachmentPanel({
     setCursor(0);
     setPreview(null);
     setListing(null);
+    requestId.current++;
+    setPreviewLoading(false);
+    setMore(false);
+    setLogsLoaded(false);
     setLogs([]);
   }, [recordId, tab]);
 
@@ -122,6 +131,7 @@ export function AttachmentPanel({
         })
         .then(r => {
           if (alive) {
+            setLogsLoaded(true);
             setLogs(r.rows);
             setNext(r.next_cursor);
             setMore(r.has_more);
@@ -143,14 +153,15 @@ export function AttachmentPanel({
   const openPreviewAt = useCallback(
     async (index: number) => {
       if (!recordId || index < 0 || index >= screenshots.length) return;
+      const request = ++requestId.current;
       setPreviewLoading(true);
       try {
         const src = await core.readScreenshot(recordId, screenshots[index].id);
-        setPreview({ index, src });
+        if (requestId.current === request) setPreview({ index, src });
       } catch (e) {
         errorRef.current(errorText(e));
       } finally {
-        setPreviewLoading(false);
+        if (requestId.current === request) setPreviewLoading(false);
       }
     },
     [core, recordId, screenshots],
@@ -158,26 +169,22 @@ export function AttachmentPanel({
 
   const closePreview = useCallback(() => {
     setPreview(null);
-    triggerRef.current?.focus();
+    requestId.current++;
+    setPreviewLoading(false);
   }, []);
 
   useEffect(() => {
-    if (!preview) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closePreview();
-      } else if (e.key === 'ArrowLeft' && preview.index > 0) {
-        e.preventDefault();
-        void openPreviewAt(preview.index - 1);
-      } else if (e.key === 'ArrowRight' && preview.index < screenshots.length - 1) {
-        e.preventDefault();
-        void openPreviewAt(preview.index + 1);
-      }
+    if (!preview || previewLoading) return;
+    // At the first/last image the paging button that had focus becomes disabled.
+    if (document.activeElement === document.body || document.activeElement?.matches(':disabled'))
+      previewIndex.current?.focus();
+    const handleArrow = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') void openPreviewAt(preview.index - 1);
+      if (e.key === 'ArrowRight') void openPreviewAt(preview.index + 1);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [preview, screenshots.length, openPreviewAt, closePreview]);
+    window.addEventListener('keydown', handleArrow);
+    return () => window.removeEventListener('keydown', handleArrow);
+  }, [preview, previewLoading, openPreviewAt]);
 
   const locating = (f: Attachment) => {
     if (!f.capture_start_host_ns) return;
@@ -206,7 +213,7 @@ export function AttachmentPanel({
           {tab === 'shots' ? (
             <>
               <div className="actions">
-                <button
+                <button type="button"
                   title="手动截图（快捷键 Shift+S）"
                   disabled={!live || !listing?.enabled || listing?.config?.screenshots === 'off'}
                   onClick={() =>
@@ -233,8 +240,9 @@ export function AttachmentPanel({
                         : '截图时间未知'}
                     </b>
                     <span>{(Number(f.bytes) / 1024 / 1024).toFixed(2)} MiB</span>
-                    <button onClick={() => locating(f)}>定位曲线</button>
-                    <button
+                    <button type="button" onClick={() => locating(f)}>定位曲线</button>
+                    <button type="button"
+                      aria-busy={previewLoading}
                       onClick={e => {
                         triggerRef.current = e.currentTarget;
                         void openPreviewAt(idx);
@@ -247,14 +255,14 @@ export function AttachmentPanel({
               </div>
               {(listing?.total ?? 0) > 50 && (
                 <div className="pagination">
-                  <button
+                  <button type="button"
                     disabled={!offset}
                     onClick={() => setOffset(Math.max(0, offset - 50))}
                   >
                     上一页附件
                   </button>
                   <span>共 {listing?.total ?? 0} 个附件</span>
-                  <button
+                  <button type="button"
                     disabled={!listing || listing.next_offset >= listing.total}
                     onClick={() => setOffset(listing!.next_offset)}
                   >
@@ -263,19 +271,13 @@ export function AttachmentPanel({
                 </div>
               )}
               {preview && (
-                <div
-                  className="screenshot-preview"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label="截图预览"
-                >
-                  <div className="screenshot-preview-bar">
-                    <span className="screenshot-preview-index">
-                      {preview.index + 1} / {screenshots.length}
-                    </span>
-                    <div className="actions">
+                <ModalDialog open label="截图预览" className="screenshot-dialog" anchorRef={triggerRef}
+                  onOpenChange={closePreview}
+                  heading={<span ref={previewIndex} tabIndex={-1} aria-live="polite">{preview.index + 1} / {screenshots.length}</span>}
+                  tools={<>
                       <button
                         type="button"
+                        aria-busy={previewLoading}
                         disabled={previewLoading || preview.index <= 0}
                         onClick={() => void openPreviewAt(preview.index - 1)}
                       >
@@ -283,18 +285,15 @@ export function AttachmentPanel({
                       </button>
                       <button
                         type="button"
+                        aria-busy={previewLoading}
                         disabled={previewLoading || preview.index >= screenshots.length - 1}
                         onClick={() => void openPreviewAt(preview.index + 1)}
                       >
                         下一张
                       </button>
-                      <button type="button" autoFocus onClick={closePreview}>
-                        关闭截图
-                      </button>
-                    </div>
-                  </div>
+                  </>}>
                   <img src={preview.src} alt="本地真实设备截图" />
-                </div>
+                </ModalDialog>
               )}
             </>
           ) : (
@@ -325,22 +324,21 @@ export function AttachmentPanel({
                     }}
                   />
                 </label>
-                <label>
-                  关键词
-                  <input
-                    value={query}
-                    onChange={e => {
-                      setQuery(e.target.value);
-                      setCursor(0);
-                    }}
-                  />
-                </label>
+                <div>关键词
+                  <SearchField aria-label="关键词" value={query} onValue={value => {
+                    setQuery(value);
+                    setCursor(0);
+                  }} />
+                </div>
               </div>
               <p className="subtle">日志随曲线选区筛选，时间位置仅供参考。</p>
               {pending && <p role="status">查询日志中…</p>}
+              {!pending && logs.length === 0 && logsLoaded && <p className="subtle">
+                {query || tag || level || range || cursor ? '当前筛选条件下没有匹配日志' : '此记录没有设备日志'}
+              </p>}
               <div className="log-rows">
                 {logs?.map(row => (
-                  <button
+                  <button type="button"
                     key={row.id}
                     title={`设备时间 ${row.device_time} · PID ${row.pid}`}
                     onClick={() =>
@@ -355,14 +353,14 @@ export function AttachmentPanel({
                   </button>
                 ))}
               </div>
-              <div className="pagination">
-                <button disabled={!cursor} onClick={() => setCursor(0)}>
+              {(cursor > 0 || more) && <div className="pagination">
+                <button type="button" disabled={!cursor} onClick={() => setCursor(0)}>
                   返回日志起点
                 </button>
-                <button disabled={!more || pending} onClick={() => setCursor(next)}>
+                <button type="button" aria-busy={pending} disabled={!more || pending} onClick={() => setCursor(next)}>
                   后 200 条日志
                 </button>
-              </div>
+              </div>}
             </>
           )}
         </>

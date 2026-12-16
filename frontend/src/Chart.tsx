@@ -1,3 +1,4 @@
+import { Icon } from './ui/icons';
 import type {ReactNode} from 'react';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as echarts from 'echarts/core';
@@ -15,7 +16,7 @@ import type {SceneLabel} from './labels';
 echarts.use([LineChart,BarChart,GridComponent,TooltipComponent,AriaComponent,MarkAreaComponent,MarkLineComponent,CanvasRenderer]);
 export type {Point} from './chart-data';
 
-import { chartPalette as SERIES_COLORS } from './ui/chart-theme';
+import { areaStyle, chartTooltip, chartPalette as SERIES_COLORS } from './ui/chart-theme';
 
 import { PlotHeaders, groupPlots } from './components/PlotHeaders';
 import { zoomWindow } from './timeline-view';
@@ -121,9 +122,11 @@ export function Chart({
   // Rebuild only after an intentional layout change. Routine snapshots merge
   // into the existing tooltip view so its stationary pointer stays visible.
   const layout=JSON.stringify([metrics,comparing,enlarged?.key]);
-  chart.setOption({animation:false,aria:{enabled:true},color:SERIES_COLORS,tooltip:{backgroundColor:'#202020',borderColor:'#444',textStyle:{color:'#f5f5f5'},trigger:'axis',confine:true,transitionDuration:0,valueFormatter:(v:unknown)=>typeof v==='number'?v.toFixed(2):'无有效数据'},axisPointer:{link:[{xAxisIndex:'all'}]},grid:groups.map((group,i)=>({id:group.key,left:64,right:24,top:i*cell+29,height:cell-51})),xAxis:groups.map((group,i)=>({id:group.key,type:'value',gridIndex:i,min:bounds.min,max:bounds.max,name:'秒',nameGap:8,nameTextStyle:{color:'#aaa'},axisLabel:{fontSize:11,color:'#aaa',formatter:(v:number)=>Number(v.toFixed(2)).toString()},splitLine:{show:false}})),yAxis:groups.map((group,i)=>({id:group.key,type:'value',gridIndex:i,axisLabel:{color:'#aaa',fontSize:11,hideOverlap:true},splitNumber:3,scale:false,min:(extent:{min:number})=>Math.min(0,extent.min),splitLine:{lineStyle:{color:'#303030'}}})),series:metrics.flatMap((id,i)=>{
-   const data=metricSeries(points,id);const axis=groups.findIndex(group=>group.ids.includes(id));const series:Record<string,unknown>[]=[{id:id+'-B',name:`${labels[id]??id}${comparing?' · B':''}`,type:id==='tool_jank'||id==='tool_big_jank'?'bar':'line',xAxisIndex:axis,yAxisIndex:axis,showSymbol:true,showAllSymbol:true,symbolSize:(_value:unknown,params:{dataIndex:number})=>{const n=params.dataIndex;return data[n]?.[1]!=null&&(n===0||data[n-1][1]==null)&&(n===data.length-1||data[n+1][1]==null)?5:0;},connectNulls:false,lineStyle:{width:1.6},itemStyle:{color:comparing ? SERIES_COLORS[0] : SERIES_COLORS[i%4]},data,markLine:id==='fps'&&fpsThreshold!=null&&!comparing?{silent:true,symbol:'none',lineStyle:{color:'#fabe52',type:'dashed'},label:{position:'insideEndTop',offset:[-72,0],formatter:'门限 {c}',color:'#fabe52',fontSize:11},data:[{yAxis:fpsThreshold}]}:undefined,markArea:{silent:true,itemStyle:{color:'#5c94fa1a'},data:[...(!comparing&&groups[axis].ids[0]===id?sceneLabels.filter(label=>label.interval.to_ms>bounds.min*1000&&label.interval.from_ms<bounds.max*1000).map(label=>[{xAxis:Math.max(bounds.min,label.interval.from_ms/1000),itemStyle:{color:label.color+'24'}},{xAxis:Math.min(bounds.max,label.interval.to_ms/1000)}]):[]),...(selection?[[{xAxis:selection.from_ms/1000,itemStyle:{color:'#5c94fa1a',borderColor:'#5c94fa',borderWidth:1}},{xAxis:selection.to_ms/1000}]]:[]),...collectionEvents.filter(event=>event.metric_ids.includes(id)).map(event=>[{xAxis:Math.max(bounds.min,event.from_ms/1000),itemStyle:{color:'#c1832420'}},{xAxis:Math.min(bounds.max,(event.to_ms??bounds.max*1000)/1000)}])]}}];
-   if(comparing)series.push({id:id+'-A',name:`${labels[id]??id} · A`,type:'line',xAxisIndex:axis,yAxisIndex:axis,showSymbol:false,connectNulls:false,lineStyle:{type:'dashed',width:1.5,color:'#ad8fff'},itemStyle:{color:'#ad8fff'},data:metricSeries(baseline,id)});return series;
+  chart.setOption({backgroundColor:'#0E1320',animation:false,aria:{enabled:true},color:SERIES_COLORS,tooltip:{...chartTooltip,trigger:'axis',confine:true,transitionDuration:0,valueFormatter:(v:unknown)=>typeof v==='number'?v.toFixed(2):'无有效数据'},axisPointer:{link:[{xAxisIndex:'all'}]},grid:groups.map((group,i)=>({id:group.key,left:64,right:24,top:i*cell+29,height:cell-51})),xAxis:groups.map((group,i)=>({id:group.key,type:'value',gridIndex:i,min:bounds.min,max:bounds.max,name:'秒',nameGap:8,nameTextStyle:{color:'#9DAAC3'},axisLabel:{fontSize:11,color:'#9DAAC3',formatter:(v:number)=>Number(v.toFixed(2)).toString()},splitLine:{show:false}})),yAxis:groups.map((group,i)=>({id:group.key,type:'value',gridIndex:i,axisLabel:{color:'#9DAAC3',fontSize:11,hideOverlap:true},splitNumber:3,scale:false,min:(extent:{min:number})=>Math.min(0,extent.min),splitLine:{lineStyle:{color:'#1E273B'}}})),series:metrics.flatMap((id,i)=>{
+   const bar = !comparing && (id === 'tool_jank' || id === 'tool_big_jank');
+   const color=comparing ? '#77A9FF' : SERIES_COLORS[i%4];
+   const data=metricSeries(points,id);const axis=groups.findIndex(group=>group.ids.includes(id));const series:Record<string,unknown>[]=[{id:id+'-B',name:`${labels[id]??id}${comparing?' · B':''}`,type:bar?'bar':'line',xAxisIndex:axis,yAxisIndex:axis,showSymbol:true,showAllSymbol:true,symbolSize:(_value:unknown,params:{dataIndex:number})=>{const n=params.dataIndex;return data[n]?.[1]!=null&&(n===0||data[n-1][1]==null)&&(n===data.length-1||data[n+1][1]==null)?5:0;},connectNulls:false,lineStyle:{width:1.6},itemStyle:{color},areaStyle:bar?undefined:areaStyle(color),data,markLine:id==='fps'&&fpsThreshold!=null&&!comparing?{silent:true,symbol:'none',lineStyle:{color:'#fabe52',type:'dashed'},label:{position:'insideEndTop',offset:[-72,0],formatter:'门限 {c}',color:'#fabe52',fontSize:11},data:[{yAxis:fpsThreshold}]}:undefined,markArea:{silent:true,itemStyle:{color:'#5c94fa1a'},data:[...(!comparing&&groups[axis].ids[0]===id?sceneLabels.filter(label=>label.interval.to_ms>bounds.min*1000&&label.interval.from_ms<bounds.max*1000).map(label=>[{xAxis:Math.max(bounds.min,label.interval.from_ms/1000),itemStyle:{color:label.color+'24'}},{xAxis:Math.min(bounds.max,label.interval.to_ms/1000)}]):[]),...(selection?[[{xAxis:selection.from_ms/1000,itemStyle:{color:'#5c94fa1a',borderColor:'#5c94fa',borderWidth:1}},{xAxis:selection.to_ms/1000}]]:[]),...collectionEvents.filter(event=>event.metric_ids.includes(id)).map(event=>[{xAxis:Math.max(bounds.min,event.from_ms/1000),itemStyle:{color:'#c1832420'}},{xAxis:Math.min(bounds.max,(event.to_ms??bounds.max*1000)/1000)}])]}}];
+   if(comparing)series.push({id:id+'-A',name:`${labels[id]??id} · A`,type:'line',xAxisIndex:axis,yAxisIndex:axis,showSymbol:false,connectNulls:false,lineStyle:{type:'dashed',width:1.5,color:'#ad8fff'},itemStyle:{color:'#ad8fff'},areaStyle:areaStyle('#ad8fff'),data:metricSeries(baseline,id)});return series;
   })},{notMerge:layoutKey.current!==layout});layoutKey.current=layout;
   const height=groups.length*cell;if(chart.getHeight()!==height)chart.resize({height});
  },[points,metrics.join('|'),labels,selection,baseline,bounds,enlarged?.key,fpsThreshold,collectionEvents,sceneLabels,comparing,cell]);
@@ -137,7 +140,7 @@ export function Chart({
            onChange={e=>setFilter({...filter,hidden:e.target.checked?filter.hidden.filter(x=>x!==id):[...filter.hidden,id]})}/>
          {labels[id]??id}
        </label>)}
-       <button onClick={()=>{setFilter({hidden:[],order:[]});setFocusKey(null);}}>恢复默认曲线</button>
+       <button type="button" onClick={()=>{setFilter({hidden:[],order:[]});setFocusKey(null);}}>恢复默认曲线</button>
      </FloatingPanel>
      <FloatingPanel label="图表顺序 / 放大" trigger="图表顺序 / 放大" triggerTitle={gesture} className="metric-popover">
        <p>拖动标题排序，双击标题放大或恢复。</p>
@@ -146,13 +149,13 @@ export function Chart({
          const name=ids.map(id=>labels[id]??id).join(' / ');
          return <div className="chart-order" key={key}>
            <span>{name}</span>
-           <button aria-label={`上移 ${name}`} disabled={i===0} onClick={()=>move(i,i-1)}>↑</button>
-           <button aria-label={`下移 ${name}`} disabled={i===plots.length-1} onClick={()=>move(i,i+1)}>↓</button>
-           <button onClick={()=>toggle(key)}>{enlarged?.key===key?'恢复多图':'放大'}</button>
+           <button type="button" aria-label={`上移 ${name}`} disabled={i===0} onClick={()=>move(i,i-1)}><Icon name="up" /></button>
+           <button type="button" aria-label={`下移 ${name}`} disabled={i===plots.length-1} onClick={()=>move(i,i+1)}><Icon name="down" /></button>
+           <button type="button" onClick={()=>toggle(key)}>{enlarged?.key===key?'恢复多图':'放大'}</button>
          </div>;
        })}
      </FloatingPanel>
-     {enlarged&&<button onClick={()=>toggle(enlarged.key)}>恢复多图</button>}
+     {enlarged&&<button type="button" onClick={()=>toggle(enlarged.key)}>恢复多图</button>}
      {status}
      {comparing?<span>实线 B · 虚线 A · 起点对齐</span>:onView&&!usedRange&&<span>{gesture}</span>}
    </div>

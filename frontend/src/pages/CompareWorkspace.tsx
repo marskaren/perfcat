@@ -1,3 +1,7 @@
+import { Icon } from '../ui/icons';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { SearchField } from '../ui/SearchField';
+import { MicroBadge } from '../ui/controls';
 import { comparisonNotes } from '../ui/controls';
 import { statNames } from '../comparison-statistics';
 import { fetchPage } from '../hooks/useHistoryRecords';
@@ -103,11 +107,11 @@ function SlotPicker({
       disabled={!connected}
     >
       <div className="slot-picker-body">
-        <input
+        <SearchField
           aria-label={side === 'a' ? '搜索基线记录 A' : '搜索待评估记录 B'}
           placeholder="搜索记录名称、机型或包名"
           value={search}
-          onChange={e => setSearch(e.target.value)}
+          onValue={setSearch}
         />
         {otherPackage && (
           <label className="inline-choice compact-check">
@@ -161,7 +165,7 @@ function SlotPicker({
         {items.length < total && (
           <button
             type="button"
-            disabled={loading}
+          aria-busy={loading} disabled={loading}
             onClick={() => void loadList(true, items.length)}
           >
             {loading ? '正在加载…' : `加载更多（已显示 ${items.length} / ${total} 条）`}
@@ -213,9 +217,9 @@ function SlotCard({
   );
 
   return (
-    <section className={`compare-slot-card ${slot ? 'filled' : 'empty'}`} aria-label={title}>
+    <section data-side={side} className={`compare-slot-card ${slot ? 'filled' : 'empty'}`} aria-label={title}>
       <header className="compare-slot-header">
-        <strong>{title}</strong>
+        <strong><span className="semantic-dot" />{title}</strong>
         {slot && (
           <div className="slot-card-actions">
             <SlotPicker
@@ -236,13 +240,14 @@ function SlotCard({
               className="text-button"
               onClick={() => onOpenInHistory(slot.recordId)}
             >
-              在历史中打开
+              在测试记录中打开
             </button>
           </div>
         )}
       </header>
       {!slot ? (
         <div className="compare-slot-empty">
+          <p>{side === 'a' ? '选择作为比较基准的测试记录。' : '选择要评估的记录，差值按 B − A 计算。'}</p>
           <SlotPicker
             core={core}
             connected={connected}
@@ -266,12 +271,12 @@ function SlotCard({
             </span>
             <span>v{rec?.target?.version_name || '未知'}</span>
             <span>时长 {formatShortDuration(durMs)}</span>
-            <span className={`badge badge-integrity-${integrityTone(rec?.integrity)}`}>
+            <MicroBadge tone={integrityTone(rec?.integrity)}>
               {integrityNames[rec?.integrity ?? ''] || '待确认'}
-            </span>
+            </MicroBadge>
           </div>
-          {diffPkg && <span className="badge badge-helper">不同应用，仅支持并排查看</span>}
-          {sameRecord && <span className="badge badge-deferred">同一记录不同区间对比</span>}
+          {diffPkg && <MicroBadge tone="warning">不同应用，仅支持并排查看</MicroBadge>}
+          {sameRecord && <MicroBadge tone="info">同一记录不同区间对比</MicroBadge>}
           {slot.loading ? <p role="status">正在读取记录…</p> : !slot.detail ? (
             <p role="alert">读取失败，请重新选择记录。</p>
           ) : <div className="slot-range-row">
@@ -284,16 +289,16 @@ function SlotCard({
               >
                 <option value="whole">全程</option>
                 <option value="label" disabled={!sceneMarkers.length}>
-                  按 Label{sceneMarkers.length ? ` (${sceneMarkers.length})` : '（无）'}
+                  按场景分段 (Label){sceneMarkers.length ? ` (${sceneMarkers.length})` : '（无）'}
                 </option>
                 <option value="custom">自定义秒数</option>
               </select>
             </label>
             {slot.rangeSource === 'label' && (
               <label>
-                选择 Label
+                选择场景分段
                 <select
-                  aria-label={`${side.toUpperCase()} 选择 Label`}
+                  aria-label={`${side.toUpperCase()} 选择场景分段`}
                   value={slot.labelId ?? ''}
                   onChange={e => onSelectLabel(e.target.value)}
                 >
@@ -405,15 +410,25 @@ export function CompareWorkspace({
   setViewTab: Dispatch<SetStateAction<'table' | 'chart'>>;
 }) {
   const notes = comparisonNotes(comparison ?? []);
+  const [short, setShort] = useState(() => window.innerHeight <= 820);
+  const [fold, setFold] = useState<boolean>();
+  useEffect(() => {
+    const resize = () => setShort(window.innerHeight <= 820);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  const collapsible = viewTab === 'chart' && !!slots.a?.detail && !!slots.b?.detail
+    && !slots.a.loading && !slots.b.loading && !slots.a.rangeError && !slots.b.rangeError && !autoOpenSlot;
+  const collapsed = collapsible && (fold ?? short);
   return (
-    <div className={`comparison-workspace ${viewTab === 'chart' && slots.a && slots.b ? 'with-chart' : ''}`}>
+    <div data-collapsed={collapsed} className={`surface-card top-lit-frame comparison-workspace ${viewTab === 'chart' && slots.a && slots.b ? 'with-chart' : ''}`}>
       {rangeWarning && slots.b && (
         <div className="range-warning" role="alert">
           <span>{rangeWarning}</span>
-          <button onClick={dismissRangeWarning}>关闭提示</button>
+          <button type="button" onClick={dismissRangeWarning}>关闭提示</button>
         </div>
       )}
-      <div className="compare-setup">
+      {!collapsed && <div className="compare-setup">
       <div className="compare-slots-row">
         <SlotCard
           core={core}
@@ -437,7 +452,7 @@ export function CompareWorkspace({
           disabled={(!slots.a && !slots.b) || slots.a?.loading || slots.b?.loading}
           onClick={onSwap}
         >
-          ⇄ 交换 A/B
+            <Icon name="swap" />交换 A/B
         </button>
         <SlotCard
           core={core}
@@ -521,44 +536,45 @@ export function CompareWorkspace({
           </div>
         </section>
       )}
-      </div>
+      </div>}
 
       {(slots.a || slots.b) && (
         <div className="compare-action-row">
-        <div className="compare-view-tabs" role="tablist" aria-label="对比视图切换">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewTab === 'table'}
-            className={viewTab === 'table' ? 'selected' : ''}
-            onClick={() => setViewTab('table')}
-          >
-            结论表{comparison ? ` (${comparison.length})` : ''}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewTab === 'chart'}
-            className={viewTab === 'chart' ? 'selected' : ''}
-            onClick={() => setViewTab('chart')}
-          >
-            叠加曲线
-          </button>
-        </div>
+          {collapsed && <div className="compare-summary" aria-label="对比配置摘要">
+            {(['a', 'b'] as const).map(side => {
+              const item = slots[side]!;
+              const name = item.detail!.record.name;
+              return <span key={side} data-side={side}>
+                <strong>{side.toUpperCase()}</strong>
+                <b className="ellipsis-text" title={name}>{name}</b>
+                <small>{rangeText(item.range)}</small>
+              </span>;
+            })}
+            <span>{statNames[compareStatistic] ?? '按指标默认统计'}</span>
+          </div>}
+          <SegmentedControl<'table' | 'chart'> tabs label="对比视图切换" value={viewTab}
+            options={{table: '结论表' + (comparison ? ' (' + comparison.length + ')' : ''), chart: '叠加曲线'}}
+            onChange={setViewTab} />
+          {collapsible && <button type="button" aria-expanded={!collapsed}
+            onClick={() => setFold(!collapsed)}>{collapsed ? '展开配置' : '收起配置'}</button>}
+          {collapsed && <button type="button" onClick={onSwap} aria-label="交换 A/B"><Icon name="swap" />交换</button>}
+          <span className="sr-only" id="compare-help">请先选择 A、B 两条记录，等待加载完成并确认区间有效。</span>
           <button
             type="button"
             className={comparison ? undefined : 'primary'}
             disabled={!readyToCompare || !!compareBusy}
+            aria-describedby={!readyToCompare ? 'compare-help' : undefined}
+            aria-busy={compareBusy === 'compare'}
             onClick={onRunCompare}
           >
-            {compareBusy === 'compare' ? '正在比较…' : comparison ? '重新比较' : '比较这两条记录'}
+            <Icon name="compare" />{compareBusy === 'compare' ? '正在比较…' : comparison ? '重新比较' : '比较这两条记录'}
           </button>
           <button
             type="button"
             disabled={!readyToCompare || !!compareBusy}
-            onClick={onExportComparison}
+            aria-busy={compareBusy === 'export'} onClick={onExportComparison}
           >
-            导出比较报告
+            <Icon name="export" />导出比较报告
           </button>
         </div>
       )}
@@ -604,21 +620,21 @@ export function CompareWorkspace({
                     {formatNumber(c.relative_delta)} {c.relative_delta == null ? '' : '%'}
                   </td>
                   <td>
-                    <b>
+                  <MicroBadge tone={c.level === 'comparable' ? 'passed' : c.level === 'observation' ? 'observe' : 'failed'}>
                       {c.level === 'comparable'
                         ? '可比较'
                         : c.level === 'observation'
                           ? '仅供观察'
                           : '不可比较'}
-                    </b>
+                  </MicroBadge>
                     {notes.individual[index] && <small>{notes.individual[index]}</small>}
-                    {c.threshold_result&&<small>
+                  {c.threshold_result && <MicroBadge tone={c.threshold_result.status}>
                       {c.threshold_result.status === 'passed'
                         ? '回退门限通过'
                         : c.threshold_result?.status === 'failed'
                           ? '超过回退门限'
                           : '回退门限无法判定'}
-                    </small>}
+                  </MicroBadge>}
                   </td>
                 </tr>
               ))}

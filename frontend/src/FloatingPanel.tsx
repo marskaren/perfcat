@@ -1,7 +1,7 @@
+import { Icon } from './ui/icons';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import './floating-panel.css';
 
 // Native popovers live above scroll containers and light-dismiss one another.
 export function FloatingPanel({
@@ -15,7 +15,6 @@ export function FloatingPanel({
   onOpenChange,
   disabled = false,
   anchorRef,
-  closeLabel = '关闭',
 }: {
   label: string;
   trigger?: ReactNode;
@@ -27,7 +26,6 @@ export function FloatingPanel({
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   anchorRef?: RefObject<HTMLElement | null>;
-  closeLabel?: string;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -178,7 +176,7 @@ export function FloatingPanel({
           aria-expanded={open}
           onClick={handleTriggerClick}
         >
-          {trigger}
+          {trigger}{!triggerClassName.includes('no-chevron') && <Icon name="chevron" />}
         </button>
       )}
       {createPortal(
@@ -188,7 +186,7 @@ export function FloatingPanel({
           popover="auto"
           role="dialog"
           aria-label={label}
-          className={`floating-panel ${className}`.trim()}
+          className={`floating-panel top-lit-frame ${className}`.trim()}
           style={
             typeof HTMLElement !== 'undefined' &&
             typeof HTMLElement.prototype.showPopover !== 'function'
@@ -211,10 +209,10 @@ export function FloatingPanel({
             <b>{label}</b>
             <button
               type="button"
-              aria-label={closeLabel === '关闭' ? `关闭${label}` : undefined}
+              className="icon-close" aria-label="关闭" title="关闭"
               onClick={closePopup}
             >
-              {closeLabel}
+              <Icon name="close" size={18} />
             </button>
           </header>
           <div className="floating-panel-body">{(!isControlled || open) ? children : null}</div>

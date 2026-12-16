@@ -1,5 +1,4 @@
 import type {Session,StartOperation} from './protocol';
-import './startup-loading.css';
 export interface StartupProgress {phase:string;elapsed_ms:number;ready_metrics:string[];pending_metrics:string[]}
 
 type StartupProps = {
@@ -21,7 +20,7 @@ export function StartupLoading({progress,selected,labels,session,operation}:Star
   progress.phase==='capability_check'||progress.phase==='waiting_previous_check'?'正在准备采集':'正在校时并建立所选指标的采集基线';
  const ready=progress?.ready_metrics??[];
  const pending=progress?.pending_metrics??selected;
- return <section className="startup-loading" role="status" aria-live="polite" aria-label="采集准备中">
+ return <section className="startup-loading surface-card top-lit-frame" role="status" aria-live="polite" aria-label="采集准备中">
   <span className="startup-spinner" aria-hidden="true"/>
   <h3>{phase}</h3>
   {!cancelling&&<p className="subtle">{mode==='strict'?'全部所选指标就绪后计时':mode==='available'?'首个可用指标就绪后计时':'尚未开始计时'}</p>}

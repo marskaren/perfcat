@@ -1,3 +1,7 @@
+import { ModalDialog } from '../ui/ModalDialog';
+import { Switch } from '../ui/Switch';
+import { SegmentedControl } from '../ui/SegmentedControl';
+import { Icon } from '../ui/icons';
 import { useEffect, useState } from 'react';
 import { FloatingPanel } from '../FloatingPanel';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
@@ -14,35 +18,9 @@ import { NoticeBanner } from '../components/NoticeBanner';
 import { PanelDivider } from '../components/PanelDivider';
 import { AppPicker } from '../components/AppPicker';
 import { savePreference } from '../workspace-model';
-import { framePreset, names, resourcePreset } from '../constants';
+import { framePreset, names, metrics as prepareMetrics, resourcePreset } from '../constants';
 
-type MetricLabels = Record<string, [label: string, unit: string]>;
-const primaryMetrics: MetricLabels = {
-  fps: ['画面帧率', 'FPS'],
-  frame_interval: ['两帧间隔', 'ms'],
-  app_rss: ['应用占用内存', 'MiB'],
-  battery: ['电池电量、温度和充电状态', '% / °C'],
-  battery_current: ['电池电流', 'mA'],
-  system_network: ['手机上传和下载速度', 'B/s'],
-};
-export const prepareMetrics: MetricLabels = {
-  ...primaryMetrics,
-  slow_frames: ['慢帧次数', '次'],
-  tool_jank: ['卡顿次数', '次'],
-  tool_big_jank: ['严重卡顿次数', '次'],
-  app_cpu: ['应用 CPU 占用率', '%'],
-  system_cpu: ['手机 CPU 使用率', '%'],
-  app_cpu_normalized: ['应用占整机 CPU 的比例', '%'],
-  app_pss: ['应用分摊内存', 'MiB'],
-  long_frames: ['帧间隔超过 100 毫秒的次数', '次'],
-  system_jank: ['系统判定的卡顿次数', '次'],
-  battery_voltage: ['电池电压', 'V'],
-  battery_power: ['电池功率', 'mW'],
-  battery_charge: ['累计耗电量', 'mAh'],
-  battery_energy: ['累计能耗', 'mWh'],
-  thermal: ['手机温度和温控等级', '°C / 等级'],
-  cpu_frequency: ['CPU 各核心频率和状态', 'MHz'],
-};
+const primaryMetrics = ['fps', 'frame_interval', 'app_rss', 'battery', 'battery_current', 'system_network'];
 
 export interface PrepareSidebarProps {
   core: CoreBridge;
@@ -148,7 +126,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
   const capMap = new Map((s?.capabilities ?? []).map(c => [c.id, c]));
   const selected = p.locked ? p.selectedLive : p.selected;
   const moreIds = [...new Set([...Object.keys(prepareMetrics), ...capMap.keys()])]
-    .filter(id => !Object.hasOwn(primaryMetrics, id));
+    .filter(id => !primaryMetrics.includes(id));
   const selectedMore = moreIds.filter(id => selected.includes(id));
 
   function renderMetric(id: string) {
@@ -167,7 +145,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
           }
         />
         <b>{label}</b>
-        <span className="metric-unit">{c?.unit || unit}</span>
+        <span className="metric-unit">{prepareMetrics[id] ? unit : c?.unit || unit}</span>
       </label>
     );
   }
@@ -187,7 +165,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
           <span className="badge available">{p.preparing ? '正在准备所选指标' : '正在采集所选指标'}</span>
         </section>
       ) : (
-        <div className="target-column" id="target-column">
+        <div className="target-column surface-card top-lit-frame" id="target-column">
           <section className="panel device-panel" id="prepare-device-section">
             <div className="panel-heading compact-heading">
               <h3><span className="step">01</span>设备</h3>
@@ -197,7 +175,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                 aria-expanded={wifiOpen}
                 onClick={() => setWifiOpen(v => !v)}
               >
-                + Wi-Fi 连接
+                <Icon name="plus" />Wi-Fi 连接
               </button>
             </div>
             {enumerationFailed && (
@@ -296,7 +274,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
               <FloatingPanel label="最近使用的目标" trigger="最近使用" className="recent-targets"
                 open={recentOpen} onOpenChange={setRecentOpen}>
                 {recentForDevice.map(t => (
-                  <button
+                  <button type="button"
                     key={t.package}
                     title={t.package}
                     disabled={!p.deviceOnline || !!p.prepareBusy || !p.apps.some(a => a.package === t.package)}
@@ -308,8 +286,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
               </FloatingPanel>
             )}
               <label className="inline-choice compact-check">
-                <input
-                  type="checkbox"
+                <Switch
                   checked={p.includeSystem}
                   disabled={!p.deviceOnline || !!p.prepareBusy}
                   onChange={e => p.setIncludeSystem(e.target.checked)}
@@ -376,7 +353,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
               step="1"
               value={p.targetFps}
               onChange={e => p.setTargetFps(e.target.value)}
-              placeholder="未知"
+              placeholder="例如 60"
             />
           </label>
           <label>
@@ -403,31 +380,21 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
       )}
       {!p.locked && <PanelDivider panel="target" controls="target-column" />}
 
-      <section className="panel capture-panel" id="prepare-metrics-section">
+      <section className="panel capture-panel surface-card top-lit-frame" id="prepare-metrics-section">
         <div className="panel-heading compact-heading">
           <h3><span className="step">04</span>本次采集指标</h3>
           <span className="subtle">已选择 {selected.length} 项</span>
         </div>
-        <div className="presets">
-          <button
-            onClick={() => p.setSelected(framePreset)}
-            aria-pressed={p.selected.join() === framePreset.join()}
-          >
-            帧与资源测试
-          </button>
-          <button
-            onClick={() => p.setSelected(resourcePreset)}
-            aria-pressed={p.selected.join() === resourcePreset.join()}
-          >
-            仅资源测试
-          </button>
-        </div>
+        <SegmentedControl label="采集预设" options={{ frame: '帧与资源测试', resource: '仅资源测试' }}
+          value={p.selected.join() === framePreset.join() ? 'frame'
+            : p.selected.join() === resourcePreset.join() ? 'resource' : undefined}
+          onChange={key => p.setSelected(key === 'frame' ? framePreset : resourcePreset)} />
         <div className="capability-list">
           {p.locked ? selected.map(renderMetric) : (
             <>
-              {Object.keys(primaryMetrics).map(renderMetric)}
+              {primaryMetrics.map(renderMetric)}
               <details className="more-metrics">
-                <summary>
+                <summary><Icon name="chevron" />
                   <span>更多参数</span>
                   {selectedMore.length > 0 && <small>已选 {selectedMore.length} 项</small>}
                 </summary>
@@ -439,7 +406,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
       </section>
 
 
-      <div className="setup-actions">
+      <div className="setup-actions surface-card top-lit-frame">
           <label className="inline-choice">
             <input
               type="checkbox"
@@ -448,7 +415,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
             />
             严格模式
           </label>
-        <FloatingPanel label="统计门限" trigger={'统计门限 · ' + p.fpsLow + ' FPS'} className="threshold-group">
+        <ModalDialog label="统计门限" trigger={'统计门限 · ' + p.fpsLow + ' FPS'} className="threshold-group">
             <label>
               FPS 低值门限
               <input
@@ -471,29 +438,27 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
                 savePreference('absolute-thresholds', rules);
               }}
             />
-        </FloatingPanel>
-        <FloatingPanel label="本地采集模板" trigger="本地采集模板" className="local-templates">
-            <label>
-              模板名称
+        </ModalDialog>
+        <ModalDialog label="本地采集模板" trigger="本地采集模板" className="local-templates">
+          <form className="template-form" onSubmit={e => {
+            e.preventDefault();
+            if (!p.templateName.trim()) return;
+            const next = { ...p.templates, [p.templateName.trim()]: p.selected };
+            p.setTemplates(next);
+            savePreference('capture-templates', next);
+          }}>
+            <label>模板名称
               <input value={p.templateName} onChange={e => p.setTemplateName(e.target.value)} maxLength={80} />
             </label>
-            <button
-              disabled={!p.templateName.trim()}
-              onClick={() => {
-                const next = { ...p.templates, [p.templateName.trim()]: p.selected };
-                p.setTemplates(next);
-                savePreference('capture-templates', next);
-              }}
-            >
-              保存当前选择
-            </button>
+            <button type="submit" className="primary" disabled={!p.templateName.trim()}>保存当前选择</button>
+          </form>
             {Object.entries(p.templates).map(([name, ids]) => (
-              <button key={name} onClick={() => p.setSelected(ids)}>
+              <button type="button" key={name} onClick={() => p.setSelected(ids)}>
                 {name}
               </button>
             ))}
-        </FloatingPanel>
-        <FloatingPanel label="截图与设备日志" trigger={'截图与日志 · ' + (p.attachmentOptions.screenshots === 'off' && p.attachmentOptions.logs === 'off' ? '关' : '开')} className="attachments-options">
+        </ModalDialog>
+        <ModalDialog label="截图与设备日志" trigger={'截图与日志 · ' + (p.attachmentOptions.screenshots === 'off' && p.attachmentOptions.logs === 'off' ? '关' : '开')} className="attachments-options">
           <AttachmentSettings
             freeSpace={p.freeSpace}
             value={
@@ -503,8 +468,8 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
             }
             onChange={p.setAttachmentOptions}
           />
-        </FloatingPanel>
-        <FloatingPanel label="窗口、辅助工具与快捷键" trigger={windowNeedsManual ? '需选窗口' : '更多设置'}
+        </ModalDialog>
+        <ModalDialog label="窗口、辅助工具与快捷键" trigger={windowNeedsManual ? '需选窗口' : '更多设置'}
           className="advanced-options">
           <div className="advanced-options-body">
           {p.serial && p.deviceOnline && s?.target && (
@@ -523,8 +488,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
             />
           )}
           <label className="inline-choice">
-            <input
-              type="checkbox"
+              <Switch
               title="采集中按 M 标点，按 Shift+S 手动截图" checked={p.shortcutsEnabled}
               onChange={e => p.setShortcutsEnabled(e.target.checked)}
             />
@@ -532,7 +496,7 @@ export function PrepareSidebar(p: PrepareSidebarProps) {
             {p.shortcutsEnabled && <small className="subtle">M 标点 · Shift+S 截图</small>}
           </label>
           </div>
-        </FloatingPanel>
+        </ModalDialog>
       </div>
     </fieldset>
   );

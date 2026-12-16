@@ -1,5 +1,4 @@
 import type {FrameTarget} from './protocol';
-import './window-selection.css';
 
 export function WindowSelection({target,disabled,onSelect}:{target?:FrameTarget;disabled:boolean;onSelect:(name:string)=>void}) {
  if(!target)return null;

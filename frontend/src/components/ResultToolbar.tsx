@@ -1,10 +1,13 @@
+import { Icon } from '../ui/icons';
+import { ActionMenu } from '../ui/ActionMenu';
+import { ModalDialog } from '../ui/ModalDialog';
+import { MicroBadge } from '../ui/controls';
 import { useEffect, useState } from 'react';
 import { errorText } from '../bridge';
 import type { CoreBridge } from '../bridge';
 import { relativeMilliseconds } from '../protocol';
 import type { RecordDetail, Summary } from '../protocol';
 import type { TimeRange } from '../workspace-model';
-import { FloatingPanel } from '../FloatingPanel';
 import { FrameTail } from '../FrameTail';
 import { RecordActions } from '../HistoryActions';
 import type { AuxJob } from '../HistoryActions';
@@ -13,7 +16,11 @@ import { displayMetricValue } from '../metric-components';
 import { formatBytes, formatNumber, integrityNames, isToolJank, names, stopText } from '../constants';
 import { formatCreatedDate, integrityTone } from '../pages/HistoryWorkspace';
 
-type MoreTab = 'menu' | 'move' | 'metadata' | 'reanalyze' | 'archive' | 'stats' | 'raw';
+const commands = {
+  move: '迁移', metadata: '编辑备注与标签', reanalyze: '重新分析',
+  archive: '导出数据包 (.aprof)', stats: '统计明细', raw: '原始采样表',
+};
+type MoreTab = 'menu' | keyof typeof commands;
 
 export function ResultToolbarHeading({
   core,
@@ -69,7 +76,7 @@ export function ResultToolbarHeading({
   return (
     <div className="session-heading result-heading">
       {renaming ? (
-        <div className="inline-rename-row">
+        <form className="inline-rename-row" onSubmit={e => { e.preventDefault(); void submitRename(); }}>
           <input
             aria-label="编辑记录名称"
             value={draftName}
@@ -78,14 +85,15 @@ export function ResultToolbarHeading({
             disabled={saving}
             onChange={e => setDraftName(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter') void submitRename();
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Enter') { e.preventDefault(); void submitRename(); }
               if (e.key === 'Escape') {
                 setRenaming(false);
                 setDraftName(detail.record.name);
               }
             }}
           />
-          <button type="button" className="primary" disabled={saving || !draftName.trim()} onClick={() => void submitRename()}>
+          <button type="submit" className="primary" disabled={saving || !draftName.trim()} aria-busy={saving}>
             保存
           </button>
           <button
@@ -104,7 +112,7 @@ export function ResultToolbarHeading({
               {renameError}
             </span>
           )}
-        </div>
+        </form>
       ) : (
         <div className="result-title-row">
           <h2 ref={headingRef} tabIndex={-1} title={detail.record.name}>
@@ -121,7 +129,7 @@ export function ResultToolbarHeading({
               setRenaming(true);
             }}
           >
-            ✎
+            <Icon name="edit" />
           </button>
         </div>
       )}
@@ -135,9 +143,9 @@ export function ResultToolbarHeading({
         )}
         {detail.record.target?.version_name && <span>v{detail.record.target.version_name}</span>}
         <span>{stopText(detail.record.stop_reason)}</span>
-        <span className={`badge badge-integrity-${tone}`}>
+        <MicroBadge tone={tone}>
           {integrityNames[detail.record.integrity ?? ''] ?? '待确认'}
-        </span>
+        </MicroBadge>
       </div>
     </div>
   );
@@ -246,286 +254,251 @@ export function ResultToolbarActions({
 
   return (
     <>
-      {isPrepareEnded && <button onClick={onStartNewTest}>开始新测试</button>}
+      {isPrepareEnded && <button type="button" onClick={onStartNewTest}><Icon name="play" />开始新测试</button>}
       <button type="button" onClick={onAddToCompare} disabled={!detail}>
-        加入对比
+        <Icon name="compare" />加入对比
       </button>
       <button type="button" className="primary" onClick={onExport} disabled={!detail}>
-        导出报告
+        <Icon name="export" />导出报告
       </button>
       <button
         type="button"
         className="danger-button"
+        aria-busy={deleteBusy}
         disabled={!detail || running || !connected || deleteBusy}
         onClick={() => void startDeleteReview()}
       >
-        删除
+        <Icon name="trash" />删除
       </button>
-      <FloatingPanel
-        label="更多操作与记录详情"
-        trigger="更多 ▾"
-        className="record-menu"
-        onOpenChange={open => {
-          if (!open) setMoreTab('menu');
-        }}
-      >
-        {detail && (
-          <div className="record-menu-flat">
-            {moreTab === 'menu' ? (
-              <div className="more-action-list" role="menu">
-                <button type="button" role="menuitem" onClick={() => setMoreTab('move')}>
-                  迁移
-                </button>
-                <button type="button" role="menuitem" onClick={() => setMoreTab('metadata')}>
-                  编辑备注与标签
-                </button>
-                <button type="button" role="menuitem" onClick={() => setMoreTab('reanalyze')}>
-                  重新分析
-                </button>
-                <button type="button" role="menuitem" onClick={() => setMoreTab('archive')}>
-                  导出数据包 (.aprof)
-                </button>
-                <button type="button" role="menuitem" onClick={() => setMoreTab('stats')}>
-                  统计明细
-                </button>
-                <button type="button" role="menuitem" onClick={() => setMoreTab('raw')}>
-                  原始采样表
-                </button>
-              </div>
-            ) : (
-              <div>
-                <div className="more-panel-nav">
-                  <button type="button" className="text-button" onClick={() => setMoreTab('menu')}>
-                    ← 返回菜单
-                  </button>
-                </div>
-                {(moreTab === 'move' ||
-                  moreTab === 'metadata' ||
-                  moreTab === 'reanalyze' ||
-                  moreTab === 'archive') && (
-                  <RecordActions
-                    key={`${detail.record.id}-${moreTab}`}
-                    core={core}
-                    record={detail.record}
-                    markers={detail.markers}
-                    disabled={running || !connected}
-                    register={registerJob}
-                    refresh={refreshDetail}
-                    section={moreTab}
-                  />
-                )}
-                {moreTab === 'stats' && (
-                  <div className="stats-detail-panel">
-                    <FrameTail event={detail.record.right_censored_frame_event} />
-                    <div className="table-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>指标</th>
-                            <th>均值 / 有效区间累计 / Jank 每10分钟率</th>
-                            <th>最小</th>
-                            <th>最大</th>
-                            <th>P95 / P99</th>
-                            <th>帧事件次数 / 占比</th>
-                            <th>覆盖率</th>
-                            <th>有效样本</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {historyIds.map(id => {
-                            const m = (analysisSummary ?? detail.summary).metrics[id];
-                            return (
-                              <tr key={id}>
-                                <td>{historyLabels[id] || id}</td>
-                                <td>
-                                  {m?.numeric === false
-                                    ? (displayMetricValue(id, m.last) ?? '—')
-                                    : formatNumber(
-                                        isToolJank(id)
-                                          ? m?.event_rate_per_10min
-                                          : m?.observed_total ?? m?.mean,
-                                      )}{' '}
-                                  {isToolJank(id) ? '次/10min' : m?.unit}
-                                </td>
-                                <td>{formatNumber(m?.min)}</td>
-                                <td>{formatNumber(m?.max)}</td>
-                                <td>
-                                  {formatNumber(m?.p95_ms)} / {formatNumber(m?.p99_ms)}
-                                  {m?.small_sample && <small>小样本，仅供观察</small>}
-                                </td>
-                                <td>
-                                  {formatNumber(
-                                    isToolJank(id)
-                                      ? m?.event_count
-                                      : id === 'system_jank'
-                                        ? m?.jank_count
-                                        : id === 'long_frames'
-                                          ? m?.long_count
-                                          : m?.slow_count,
-                                    0,
-                                  )}{' '}
-                                  /{' '}
-                                  {formatNumber(
-                                    isToolJank(id)
-                                      ? m?.event_ratio
-                                      : id === 'system_jank'
-                                        ? m?.jank_ratio
-                                        : id === 'long_frames'
-                                          ? m?.long_ratio
-                                          : m?.slow_ratio,
-                                  )}
-                                  {(isToolJank(id)
-                                    ? m?.event_ratio
-                                    : id === 'system_jank'
-                                      ? m?.jank_ratio
-                                      : id === 'long_frames'
-                                        ? m?.long_ratio
-                                        : m?.slow_ratio) != null
-                                    ? '%'
-                                    : ''}
-                                </td>
-                                <td>
-                                  {formatNumber(m?.coverage)}
-                                  {m?.coverage != null ? '%' : ''}
-                                  {isToolJank(id) && (
-                                    <small>算法可判定覆盖 {formatNumber(m?.evaluation_coverage)}%</small>
-                                  )}
-                                  {id === 'system_jank' && (
-                                    <small>分类覆盖 {formatNumber(m?.classification_coverage)}%</small>
-                                  )}
-                                </td>
-                                <td>
-                                  {m?.count ?? 0}
-                                  {isToolJank(id) && (
-                                    <div className="interval-counts">
-                                      可判定 / 有效帧间隔 {m?.eligible_interval_count ?? 0} / {m?.valid_interval_count ?? 0}
-                                      <small>可判定时长 {formatNumber(Number(m?.evaluated_time_ns ?? 0) / 1e9)} 秒</small>
-                                    </div>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                    {detail.record.selected_metrics
-                      .filter(id => (analysisSummary ?? detail.summary).metrics[id]?.details?.length)
-                      .map(id => (
-                        <details className="group-summary" key={id}>
-                          <summary>{names[id] || id} · 最后一次有效分项观测</summary>
-                          <p className="subtle">以下不是全程均值；没有跨 CPU 核心或网络接口求和。</p>
-                          <dl className="metric-details">
-                            {(analysisSummary ?? detail.summary).metrics[id].details!.map((v, i) => (
-                              <div key={i}>
-                                <dt>{v.label}</dt>
-                                <dd>
-                                  {typeof v.value === 'number' ? formatNumber(v.value) : v.value ?? '—'}{' '}
-                                  {v.unit}
-                                </dd>
+      {detail && <ActionMenu label="更多" items={commands} onSelect={tab => setMoreTab(tab)} />}
+      {detail && moreTab !== 'menu' && (
+        <ModalDialog open label={commands[moreTab]} onOpenChange={() => setMoreTab('menu')}
+          className={moreTab === 'stats' || moreTab === 'raw' ? 'data-dialog' : 'record-dialog'}>
+          {(moreTab === 'move' ||
+            moreTab === 'metadata' ||
+            moreTab === 'reanalyze' ||
+            moreTab === 'archive') && (
+            <RecordActions
+              key={`${detail.record.id}-${moreTab}`}
+              core={core}
+              record={detail.record}
+              markers={detail.markers}
+              disabled={running || !connected}
+              register={registerJob}
+              refresh={refreshDetail}
+              section={moreTab}
+            />
+          )}
+          {moreTab === 'stats' && (
+            <div className="stats-detail-panel">
+              <FrameTail event={detail.record.right_censored_frame_event} />
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>指标</th>
+                      <th>均值 / 有效区间累计 / Jank 每10分钟率</th>
+                      <th>最小</th>
+                      <th>最大</th>
+                      <th>P95 / P99</th>
+                      <th>帧事件次数 / 占比</th>
+                      <th>覆盖率</th>
+                      <th>有效样本</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyIds.map(id => {
+                      const m = (analysisSummary ?? detail.summary).metrics[id];
+                      return (
+                        <tr key={id}>
+                          <td>{historyLabels[id] || id}</td>
+                          <td>
+                            {m?.numeric === false
+                              ? (displayMetricValue(id, m.last) ?? '—')
+                              : formatNumber(
+                                  isToolJank(id)
+                                    ? m?.event_rate_per_10min
+                                    : m?.observed_total ?? m?.mean,
+                                )}{' '}
+                            {isToolJank(id) ? '次/10min' : m?.unit}
+                          </td>
+                          <td>{formatNumber(m?.min)}</td>
+                          <td>{formatNumber(m?.max)}</td>
+                          <td>
+                            {formatNumber(m?.p95_ms)} / {formatNumber(m?.p99_ms)}
+                            {m?.small_sample && <small>小样本，仅供观察</small>}
+                          </td>
+                          <td>
+                            {formatNumber(
+                              isToolJank(id)
+                                ? m?.event_count
+                                : id === 'system_jank'
+                                  ? m?.jank_count
+                                  : id === 'long_frames'
+                                    ? m?.long_count
+                                    : m?.slow_count,
+                              0,
+                            )}{' '}
+                            /{' '}
+                            {formatNumber(
+                              isToolJank(id)
+                                ? m?.event_ratio
+                                : id === 'system_jank'
+                                  ? m?.jank_ratio
+                                  : id === 'long_frames'
+                                    ? m?.long_ratio
+                                    : m?.slow_ratio,
+                            )}
+                            {(isToolJank(id)
+                              ? m?.event_ratio
+                              : id === 'system_jank'
+                                ? m?.jank_ratio
+                                : id === 'long_frames'
+                                  ? m?.long_ratio
+                                  : m?.slow_ratio) != null
+                              ? '%'
+                              : ''}
+                          </td>
+                          <td>
+                            {formatNumber(m?.coverage)}
+                            {m?.coverage != null ? '%' : ''}
+                            {isToolJank(id) && (
+                              <small>算法可判定覆盖 {formatNumber(m?.evaluation_coverage)}%</small>
+                            )}
+                            {id === 'system_jank' && (
+                              <small>分类覆盖 {formatNumber(m?.classification_coverage)}%</small>
+                            )}
+                          </td>
+                          <td>
+                            {m?.count ?? 0}
+                            {isToolJank(id) && (
+                              <div className="interval-counts">
+                                可判定 / 有效帧间隔 {m?.eligible_interval_count ?? 0} / {m?.valid_interval_count ?? 0}
+                                <small>可判定时长 {formatNumber(Number(m?.evaluated_time_ns ?? 0) / 1e9)} 秒</small>
                               </div>
-                            ))}
-                          </dl>
-                        </details>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {detail.record.selected_metrics
+                .filter(id => (analysisSummary ?? detail.summary).metrics[id]?.details?.length)
+                .map(id => (
+                  <details className="group-summary" key={id}>
+                    <summary>{names[id] || id} · 最后一次有效分项观测</summary>
+                    <p className="subtle">以下不是全程均值；没有跨 CPU 核心或网络接口求和。</p>
+                    <dl className="metric-details">
+                      {(analysisSummary ?? detail.summary).metrics[id].details!.map((v, i) => (
+                        <div key={i}>
+                          <dt>{v.label}</dt>
+                          <dd>
+                            {typeof v.value === 'number' ? formatNumber(v.value) : v.value ?? '—'}{' '}
+                            {v.unit}
+                          </dd>
+                        </div>
                       ))}
-                    {!!detail.markers.length && (
-                      <div className="saved-labels-block">
-                        <h4>已保存 Label（{detail.markers.length}）</h4>
-                        <ul className="marker-list">
-                          {detail.markers.map((m, i) => (
-                            <li key={m.id ?? i}>
-                              {m.name}
-                              {m.note ? ` · ${m.note}` : ''}
-                              {(m.kind ?? 'scene') === 'scene' && (
-                                <button
-                                  className="text-button"
-                                  disabled={!!historyBusy || !m.interval}
-                                  onClick={() => void onSelectRange(m.interval!)}
-                                >
-                                  查看该段统计
-                                </button>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {moreTab === 'raw' && (
-                  <div className="raw-samples-panel">
-                    <p className="subtle">
-                      当前显示 {detail.samples.length} / {detail.total_samples} 条采样
-                    </p>
-                    <div className="table-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>序号</th>
-                            <th>时间 (s)</th>
-                            {rawMetricColumns.map(id => (
-                              <th key={id}>{names[id] || id}</th>
-                            ))}
-                            <th>原始 JSON</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {detail.samples.map((row, idx) => {
-                            const relMs = relativeMilliseconds(row.host_timestamp_ns, originNs);
+                    </dl>
+                  </details>
+                ))}
+              {!!detail.markers.length && (
+                <div className="saved-labels-block">
+                  <h4>已保存场景分段（{detail.markers.length}）</h4>
+                  <ul className="marker-list">
+                    {detail.markers.map((m, i) => (
+                      <li key={m.id ?? i}>
+                        {m.name}
+                        {m.note ? ` · ${m.note}` : ''}
+                        {(m.kind ?? 'scene') === 'scene' && (
+                          <button type="button"
+                            className="text-button"
+                            aria-busy={!!historyBusy} disabled={!!historyBusy || !m.interval}
+                            onClick={() => void onSelectRange(m.interval!)}
+                          >
+                            查看该段统计
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+          {moreTab === 'raw' && (
+            <div className="raw-samples-panel">
+              <p className="subtle">
+                当前显示 {detail.samples.length} / {detail.total_samples} 条采样
+              </p>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>序号</th>
+                      <th>时间 (s)</th>
+                      {rawMetricColumns.map(id => (
+                        <th key={id}>{names[id] || id}</th>
+                      ))}
+                      <th>原始 JSON</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detail.samples.map((row, idx) => {
+                      const relMs = relativeMilliseconds(row.host_timestamp_ns, originNs);
+                      return (
+                        <tr key={row.sequence ?? idx}>
+                          <td>{row.sequence}</td>
+                          <td>{relMs != null ? (relMs / 1000).toFixed(2) : '—'}</td>
+                          {rawMetricColumns.map(id => {
+                            const m = row.metrics?.[id];
                             return (
-                              <tr key={row.sequence ?? idx}>
-                                <td>{row.sequence}</td>
-                                <td>{relMs != null ? (relMs / 1000).toFixed(2) : '—'}</td>
-                                {rawMetricColumns.map(id => {
-                                  const m = row.metrics?.[id];
-                                  return (
-                                    <td key={id}>
-                                      {m?.value == null
-                                        ? '—'
-                                        : typeof m.value === 'number'
-                                          ? formatNumber(m.value)
-                                          : String(m.value)}
-                                    </td>
-                                  );
-                                })}
-                                <td>
-                                  <details>
-                                    <summary>查看此样本字段</summary>
-                                    <pre>{JSON.stringify(row, null, 2)}</pre>
-                                  </details>
-                                </td>
-                              </tr>
+                              <td key={id}>
+                                {m?.value == null
+                                  ? '—'
+                                  : typeof m.value === 'number'
+                                    ? formatNumber(m.value)
+                                    : String(m.value)}
+                              </td>
                             );
                           })}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div className="pagination">
-                      <button
-                        disabled={!recordPage || !!historyBusy}
-                        onClick={() =>
-                          void onOpenRecordPage(pageOffsets[Math.max(0, pageOffsets.length - 2)])
-                        }
-                      >
-                        上一页原始行
-                      </button>
-                      <button
-                        disabled={
-                          (detail.next_offset ?? recordPage + detail.samples.length) >=
-                            detail.total_samples || !!historyBusy
-                        }
-                        onClick={() => void onOpenRecordPage(detail.next_offset ?? recordPage + 200)}
-                      >
-                        下一页原始行
-                      </button>
-                    </div>
-                  </div>
-                )}
+                          <td>
+                            <details>
+                              <summary>查看此样本字段</summary>
+                              <pre>{JSON.stringify(row, null, 2)}</pre>
+                            </details>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-            )}
-          </div>
-        )}
-      </FloatingPanel>
+              <div className="pagination">
+                <button type="button"
+                  aria-busy={!!historyBusy} disabled={!recordPage || !!historyBusy}
+                  onClick={() =>
+                    void onOpenRecordPage(pageOffsets[Math.max(0, pageOffsets.length - 2)])
+                  }
+                >
+                  上一页原始行
+                </button>
+                <button type="button"
+                  aria-busy={!!historyBusy}
+                  disabled={
+                    (detail.next_offset ?? recordPage + detail.samples.length) >=
+                      detail.total_samples || !!historyBusy
+                  }
+                  onClick={() => void onOpenRecordPage(detail.next_offset ?? recordPage + 200)}
+                >
+                  下一页原始行
+                </button>
+              </div>
+            </div>
+          )}
+        </ModalDialog>
+      )}
 
       <ConfirmDialog
         open={deleteDialogOpen}
@@ -539,8 +512,8 @@ export function ResultToolbarActions({
         {deleteUsage ? (
           <p>
             此操作移除本地原始记录和保留的恢复版本；已经导出的报告保留。当前占用{' '}
-            <b>{formatBytes(deleteUsage.disk_bytes)}</b>，{deleteUsage.file_count} 个文件，含{' '}
-            {deleteUsage.retained_version_count} 个保留版本。
+            <b>{formatBytes(deleteUsage.disk_bytes)}</b>，{deleteUsage.file_count} 个文件
+            {deleteUsage.retained_version_count > 0 && `，含 ${deleteUsage.retained_version_count} 个保留版本`}。
           </p>
         ) : (
           <p className="subtle">正在读取磁盘占用…</p>

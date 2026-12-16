@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons';
 import type { PageId } from '../constants';
 import { formatDuration } from '../constants';
 
@@ -15,46 +16,46 @@ export function TopBar({
   currentElapsedMs: number;
 }) {
   return (
-    <header className="workstation-topbar">
+    <header className="workstation-topbar top-lit-frame">
       <a className="workstation-brand" href="#main">
-        <svg width="24" height="22" viewBox="0 0 24 22" aria-hidden="true"><path d="M0 11h5l3-8 5 16 4-12 2 4h5" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinejoin="round"/></svg><span>PerfCat</span>
+        <i className="brand-mark"><Icon name="pulse" size={18} /></i><span>PerfCat</span>
       </a>
       <nav aria-label="主导航">
-        <button
+        <button type="button"
           className={page === 'prepare' ? 'selected' : ''}
           aria-current={page === 'prepare' ? 'page' : undefined}
           onClick={() => onNavigate('prepare')}
         >
-          当前测试
+          <Icon name="pulse" size={18} /><span>当前测试</span>
         </button>
-        <button
-          aria-label="本地测试记录"
+        <button type="button"
+          aria-label="测试记录"
           className={page === 'history' ? 'selected' : ''}
           aria-current={page === 'history' ? 'page' : undefined}
           onClick={() => onNavigate('history')}
         >
-          测试记录
+          <Icon name="history" size={18} /><span>测试记录</span>
         </button>
-        <button
+        <button type="button"
           className={page === 'compare' ? 'selected' : ''}
           aria-current={page === 'compare' ? 'page' : undefined}
           onClick={() => onNavigate('compare')}
         >
-          对比分析
+          <Icon name="compare" size={18} /><span>对比分析</span>
         </button>
       </nav>
       <span className="global-session">
         {running ? `${lifecycleText} · ${formatDuration(currentElapsedMs)}` : ''}
       </span>
       {running && page !== 'prepare' && (
-        <button onClick={() => onNavigate('prepare')}>返回当前测试</button>
+        <button type="button" onClick={() => onNavigate('prepare')}>返回当前测试</button>
       )}
-      <button
+      <button type="button"
         className={`diag-nav ${page === 'diagnostics' ? 'selected' : ''}`}
         aria-current={page === 'diagnostics' ? 'page' : undefined}
         onClick={() => onNavigate('diagnostics')}
       >
-        设置与诊断
+        <Icon name="settings" size={18} /><span>设置与诊断</span>
       </button>
     </header>
   );

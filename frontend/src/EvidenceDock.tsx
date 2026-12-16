@@ -26,8 +26,8 @@ export function EvidenceDock({core,record,liveSession,origin,range,onRange,onErr
  const tabs=[...(shotsVisible?[['shots',`截图${shots?` · ${shots}`:''}`]]:[]),...(logsVisible?[['logs','设备日志']]:[])];
  const current=tabs.some(([key])=>key===tab)?tab:null;
  if(!tabs.length)return null;
- return <section className={`evidence-dock ${current?'expanded':''}`} aria-label="采集附件">
-  <div className="dock-tabs">{tabs.map(([key,label])=><button key={key} aria-expanded={current===key} onClick={()=>setTab(current===key?null:key)}>{label}</button>)}{current&&<button className="dock-toggle" onClick={()=>setTab(null)}>收起</button>}</div>
+ return <section className={`evidence-dock surface-card top-lit-frame ${current?'expanded':''}`} aria-label="采集附件">
+  <div className="dock-tabs">{tabs.map(([key,label])=><button type="button" key={key} aria-expanded={current===key} onClick={()=>setTab(current===key?null:key)}>{label}</button>)}{current&&<button type="button" className="dock-toggle" onClick={()=>setTab(null)}>收起</button>}</div>
   {current&&<div className="dock-body">
    {(current==='shots'||current==='logs')&&<AttachmentPanel core={core} recordId={id} tab={current} live={!!liveSession} origin={origin} range={range} onRange={onRange} onError={onError}/>}
   </div>}

@@ -1,3 +1,6 @@
+import { SearchField } from '../ui/SearchField';
+import { Icon } from '../ui/icons';
+import { MicroBadge } from '../ui/controls';
 import { useEffect, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { CoreBridge } from '../bridge';
@@ -29,7 +32,7 @@ export function formatCreatedDate(utc?: string): string {
   const d = new Date(utc);
   if (Number.isNaN(d.getTime())) return '日期未知';
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function HistorySidebar({
@@ -87,6 +90,13 @@ export function HistorySidebar({
   onReturnToLive: () => void;
   onCompareTwo: (a: RecordInfo, b: RecordInfo) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const filters = [
+    { label: '创建日期起', value: historyFrom, clear: setHistoryFrom },
+    { label: '创建日期止', value: historyTo, clear: setHistoryTo },
+    { label: '标签', value: historyTag, clear: setHistoryTag },
+    { label: '完整性', value: integrityNames[historyIntegrity] || historyIntegrity, clear: setHistoryIntegrity },
+  ].filter(filter => filter.value);
   const [pickedIds, setPickedIds] = useState<string[]>([]);
 
   useEffect(() => {
@@ -133,16 +143,21 @@ export function HistorySidebar({
     <>
       <div className="history-toolbar">
         <div className="history-search-row">
-          <input
+          <SearchField
             aria-label="搜索测试记录"
-            placeholder="名称、设备、应用、版本或标签"
+            placeholder="名称、设备、应用、版本或记录标签"
             value={historyFilter}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
-            onChange={e => setHistoryFilter(e.target.value)}
+            onValue={setHistoryFilter}
           />
         </div>
       </div>
+      <button type="button" className="filter-toggle" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>
+        <Icon name="settings" />筛选{filters.length > 0 && ' · ' + filters.length}
+      </button>
+      {expanded ? (
       <div className="history-filters" role="group" aria-label="日期、标签与完整性">
         <label>
           创建日期起
@@ -177,14 +192,21 @@ export function HistorySidebar({
           >
             <option value="">全部</option>
             <option value="complete">完整</option>
-            <option value="with_gaps">含缺口</option>
+            <option value="with_gaps">含缺失区间</option>
             <option value="uncertain">异常待确认</option>
             <option value="partial_corruption">部分损坏</option>
           </select>
         </label>
-        {hasActiveFilters && records.length > 0 && <button type="button" onClick={onClearFilters}>清空筛选条件</button>}
+        {hasActiveFilters && records.length > 0 && <button type="button" onClick={onClearFilters}>清空筛选</button>}
       </div>
-
+      ) : filters.length > 0 && <div className="filter-chips">
+        {filters.map(({ label, value, clear }) => (
+          <button type="button" key={label} aria-label={'移除' + label + '筛选'} onClick={() => clear('')}>
+            {label}：{value}<Icon name="close" />
+          </button>
+        ))}
+        {records.length > 0 && <button type="button" onClick={onClearFilters}>清空筛选</button>}
+      </div>}
       {failedRecords.length > 0 && (
         <section className="recovery-group" aria-label="需要处理">
           <h4 className="recovery-group-title">需要处理（{failedRecords.length}）</h4>
@@ -204,7 +226,7 @@ export function HistorySidebar({
         <p role="status">记录列表未能加载</p>
       ) : !historyLoadedOnce ? (
         <section className="panel history-skeleton" role="status" aria-live="polite">
-          <p className="subtle">正在加载本地记录…</p>
+          <p className="subtle">正在加载测试记录…</p>
           <div className="skeleton-row" />
           <div className="skeleton-row" />
           <div className="skeleton-row" />
@@ -214,11 +236,11 @@ export function HistorySidebar({
           <section className="panel empty-state">
             <h3>未找到符合筛选条件的记录</h3>
             <button type="button" onClick={onClearFilters}>
-              清空筛选条件
+              清空筛选
             </button>
           </section>
         ) : (
-          <p className="subtle list-count">暂无本地记录</p>
+          <p className="subtle list-count">暂无测试记录</p>
         )
       ) : (
         <div
@@ -278,7 +300,7 @@ export function HistorySidebar({
                   <span>{formatShortDuration(durMs)}</span>
                   <span>{r.selected_metrics?.length || 0} 项</span>
                   <span>{formatCreatedDate(r.created_at_utc)}</span>
-                  <span className={'badge badge-integrity-' + tone}>{integrityNames[r.integrity] || '待确认'}</span>
+              <MicroBadge tone={tone}>{integrityNames[r.integrity] || '待确认'}</MicroBadge>
                 </button>
               </div>
             );
@@ -286,16 +308,16 @@ export function HistorySidebar({
         </div>
       )}
 
-      {!!normalRecords.length && !historyError && (
         <div className="compare-pick-bar">
-          <button type="button" className={pair ? 'primary' : ''} disabled={!pair || historyLoading}
-            onClick={commitCompareTwo}>比较所选 {pickedIds.length}/2</button>
+          <span id="pick-help" className="sr-only">请勾选两条已结束的测试记录，等待列表加载完成。</span>
+          <button type="button" className={pair ? 'primary' : ''} disabled={!pair || historyLoading || !!historyError}
+            aria-describedby={!pair || historyLoading ? 'pick-help' : undefined}
+            onClick={commitCompareTwo}><Icon name="compare" />比较所选 {pickedIds.length}/2</button>
         </div>
-      )}
 
       {records.length < historyTotal ? (
         <div className="load-more-bar">
-          <button type="button" disabled={historyLoading} onClick={onLoadMore}>
+          <button type="button" aria-busy={historyLoading} disabled={historyLoading} onClick={onLoadMore}>
             {historyLoading
               ? '正在加载…'
               : `加载更多（已显示 ${records.length} / ${historyTotal} 条）`}

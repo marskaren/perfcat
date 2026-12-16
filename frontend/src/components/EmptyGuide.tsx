@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons';
 import type { ReactNode } from 'react';
 import type { Device, Target } from '../protocol';
 
@@ -84,7 +85,7 @@ export function PrepareEmptyGuide({
         <ol className="guide-steps">
           <li className={`guide-step ${step1Done ? 'done' : 'pending'}`}>
             <span className="guide-step-index" aria-hidden="true">
-              {step1Done ? '✓' : '1'}
+              {step1Done ? <Icon name="check" /> : '1'}
             </span>
             <div className="guide-step-body">
               <b>连接 Android 设备</b>
@@ -98,7 +99,7 @@ export function PrepareEmptyGuide({
           </li>
           <li className={`guide-step ${step2Done ? 'done' : 'pending'}`}>
             <span className="guide-step-index" aria-hidden="true">
-              {step2Done ? '✓' : '2'}
+              {step2Done ? <Icon name="check" /> : '2'}
             </span>
             <div className="guide-step-body">
               <b>选择目标应用</b>
@@ -112,7 +113,7 @@ export function PrepareEmptyGuide({
           </li>
           <li className={`guide-step ${step3Done ? 'done' : 'pending'}`}>
             <span className="guide-step-index" aria-hidden="true">
-              {step3Done ? '✓' : '3'}
+              {step3Done ? <Icon name="check" /> : '3'}
             </span>
             <div className="guide-step-body">
               <b>确认采集指标并开始</b>
