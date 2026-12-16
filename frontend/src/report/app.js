@@ -4,6 +4,7 @@ import {element as el,number,seconds,relative,color,metricTitle,selection,metric
 import {statNames} from '../comparison-statistics';
 import {Charts} from './charts.js';
 import {renderReport} from './export.js';
+import {networkDetail,networkTotals} from '../network-display';
 
 const $=id=>document.getElementById(id),client=new ReportClient();
 const state={sources:[],sides:[{slot:0,selection:null},{slot:0,selection:null}],mode:'single',active:0,axis:'stitched',metrics:[],columns:defaultColumns,search:'',sort:'time',page:0,pairs:[],domain:null,completed:null,busy:true,revision:0,rowResults:new Map(),rowVersion:0};
@@ -68,16 +69,27 @@ function renderSources(){
   else attachments.append(el('p','本报告未携带外部截图或日志附件。'));
 }
 function availableMetrics(){return [...new Set((state.completed?.results||[]).flatMap(r=>Object.keys(r.summary.metrics)))];}
+function metricOptions(host){
+  const details=el('details'), items=el('div',null,{className:'options'});
+  details.append(el('summary','网络明细'),items);
+  host.replaceChildren();
+  return (id,label)=>{
+    if(!networkDetail(id)){host.append(label);return;}
+    if(!details.parentNode)host.append(details);
+    items.append(label);
+  };
+}
 function renderMetrics(){
-  const menu=$('metric-options');menu.replaceChildren();
+  const addCurve=metricOptions($('metric-options'));
   for(const id of availableMetrics()){
+    if(id==='system_network')continue;
     const label=el('label',null),input=el('input',null,{type:'checkbox',checked:state.metrics.includes(id)});input.dataset.metric=id;
-    input.onchange=()=>{if(input.checked){if(state.metrics.length>=64){input.checked=false;say('最多显示64条数值曲线',true);return;}state.metrics.push(id);}else state.metrics=state.metrics.filter(x=>x!==id);projectOnly();};label.append(input,el('span',metricTitle(id,state.completed.results[0].summary)));menu.append(label);
+    input.onchange=()=>{if(input.checked){if(state.metrics.length>=64){input.checked=false;say('最多显示64条数值曲线',true);return;}state.metrics.push(id);}else state.metrics=state.metrics.filter(x=>x!==id);projectOnly();};label.append(input,el('span',metricTitle(id,state.completed.results[0].summary)));addCurve(id,label);
   }
-  const columns=$('column-options');columns.replaceChildren();
+  const columns=$('column-options'),addColumn=metricOptions(columns);
   for(const id of availableMetrics())for(const stat of extraStatistics[id]||['mean','min','max']){
     const key=`${id}.${stat}`,label=el('label',null),input=el('input',null,{type:'checkbox',checked:state.columns.some(c=>`${c[0]}.${c[1]}`===key)});
-    input.onchange=()=>{if(input.checked)state.columns.push([id,stat,`${metricTitle(id,state.completed.results[0].summary)} ${statisticNames[stat]||stat}`]);else state.columns=state.columns.filter(c=>`${c[0]}.${c[1]}`!==key);renderTable();};label.append(input,el('span',`${metricTitle(id,state.completed.results[0].summary)} ${statisticNames[stat]||stat}`));columns.append(label);
+    input.onchange=()=>{if(input.checked)state.columns.push([id,stat,`${metricTitle(id,state.completed.results[0].summary)} ${statisticNames[stat]||stat}`]);else state.columns=state.columns.filter(c=>`${c[0]}.${c[1]}`!==key);renderTable();};label.append(input,el('span',`${metricTitle(id,state.completed.results[0].summary)} ${statisticNames[stat]||stat}`));addColumn(id,label);
   }
   for(const [id,name]of Object.entries(metricNames))if(!availableMetrics().includes(id)){const label=el('label');label.append(el('input',null,{type:'checkbox',disabled:true}),el('span',`${name} · 未采集`));columns.append(label);}
 }
@@ -253,7 +265,9 @@ async function start(){
   if($('report-shared-selections')){const selections=JSON.parse($('report-shared-selections').textContent);if(!Array.isArray(selections)||selections.length!==2)throw new Error('同记录比较初始选择无效');state.sides=selections.map(selected=>({slot:0,selection:selected}));state.mode='compare';}
   if(state.sources.length===2)$('replace-side').value='';
   state.columns=defaultColumns.filter(([id])=>a.metadata.record.selected_metrics.includes(id));
-  state.metrics=a.metadata.record.selected_metrics.filter(id=>!['battery','cpu_frequency','system_network'].includes(id)).slice(0,16);await refresh();
+  state.metrics=a.metadata.record.selected_metrics.flatMap(id=>id==='system_network'?networkTotals:
+    ['battery','cpu_frequency'].includes(id)?[]:[id]).slice(0,16);
+  await refresh();
 }
 window.report={state,client,choose,refresh,restoreView,viewDocument,importSource,saveBlob,projectOnly,snapshot,exportImage};
 start().catch(error=>{say(error.message,true);window.reportFailure=error.message;});

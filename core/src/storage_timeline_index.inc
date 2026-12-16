@@ -4,7 +4,10 @@ std::unique_lock index_lock(timeline_mutex_,std::defer_lock);
 while(!index_lock.try_lock()){if(checkpoint)checkpoint();std::this_thread::sleep_for(std::chrono::milliseconds(10));}
 auto index_path=record_path(r)/"timeline-index.sqlite";local_tree_path(index_path);Db index(index_path,false);
 exec(index.p,"PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS cache_meta(id INTEGER PRIMARY KEY,value TEXT,last_sequence INTEGER); CREATE TABLE IF NOT EXISTS observations(sequence INTEGER,metric_id TEXT,host_ns INTEGER,value REAL,PRIMARY KEY(sequence,metric_id)); CREATE INDEX IF NOT EXISTS observation_time ON observations(metric_id,host_ns); CREATE TABLE IF NOT EXISTS collection_changes(sequence INTEGER,metric_id TEXT,host_ns INTEGER,available INTEGER,reason TEXT,PRIMARY KEY(sequence,metric_id)); CREATE INDEX IF NOT EXISTS collection_metric ON collection_changes(metric_id,sequence);");
-auto identity=utf8_path(record_path(r))+"/"+r.at("id").get<std::string>()+"/"+dec(origin)+"/"+r.value("sealed_data_revision","0")+"/collection-v2";uint64_t indexed=0;
+auto identity=utf8_path(record_path(r))+"/"+r.at("id").get<std::string>()+"/"+dec(origin)+"/"+r.value("sealed_data_revision","0")+"/collection-v2";
+const auto& selected_metrics=r.at("selected_metrics");
+if(std::find(selected_metrics.begin(),selected_metrics.end(),"system_network")!=selected_metrics.end())identity+="/network-v1";
+uint64_t indexed=0;
 {Stmt meta(index.p,"SELECT value,last_sequence FROM cache_meta WHERE id=1");if(meta.step()==SQLITE_ROW){if(meta.str(0)==identity)indexed=static_cast<uint64_t>(sqlite3_column_int64(meta.p,1));else exec(index.p,"DELETE FROM observations; DELETE FROM collection_changes; DELETE FROM cache_meta;");}}
 std::map<std::string,CollectionObservation>collection_states;
 {Stmt state(index.p,"SELECT metric_id,host_ns,available,reason FROM collection_changes WHERE (metric_id,sequence) IN (SELECT metric_id,MAX(sequence) FROM collection_changes GROUP BY metric_id)");while(state.step()==SQLITE_ROW)collection_states.emplace(state.str(0),CollectionObservation{sqlite3_column_int(state.p,2)!=0,state.str(3),static_cast<uint64_t>(sqlite3_column_int64(state.p,1))});}

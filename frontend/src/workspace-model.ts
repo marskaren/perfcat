@@ -1,12 +1,12 @@
 import { metrics } from './constants';
+import { networkDetail } from './network-display';
 export type TimeRange = {from_ms:number;to_ms:number};
-export type ChartFilter = { hidden: string[]; order: string[] };
+export type ChartFilter = { hidden: string[]; order: string[]; network?: string[] };
 export function displayedMetrics(available: string[], filter?: ChartFilter) {
-  if (!filter) return available;
-  // Only explicit exclusions hide a curve. Later readings still appear after a reorder.
-  const { hidden, order } = filter;
+  // Store explicit network selections so newly discovered interfaces stay folded.
+  const { hidden = [], order = [], network = [] } = filter ?? {};
   return [...order.filter(id => available.includes(id)), ...available.filter(id => !order.includes(id))]
-    .filter(id => !hidden.includes(id));
+    .filter(id => networkDetail(id) ? network.includes(id) : !hidden.includes(id));
 }
 export interface CollectionEvent {id:string;from_ms:number;to_ms:number|null;status:'interrupted'|'recovered';reason:string;recovery_reason:string;metric_ids:string[]}
 export interface Timeline {labels?:import('./protocol').Marker[];origin_host_ns?:string;duration_ms?:number;series:Record<string,[number,number|null][]>;events:import('./protocol').Marker[];collection_events?:CollectionEvent[];collection_events_truncated?:boolean;gaps:unknown[];actual_range:TimeRange;resolution_ms:number;query_id:string;source_revisions:Record<string,unknown>;presentation_delay_ms?:number;projection_algorithm?:string}

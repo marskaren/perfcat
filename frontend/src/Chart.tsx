@@ -19,9 +19,12 @@ export type {Point} from './chart-data';
 import { areaStyle, chartTooltip, chartPalette as SERIES_COLORS } from './ui/chart-theme';
 
 import { PlotHeaders, groupPlots } from './components/PlotHeaders';
+import { NetworkChoices } from './NetworkChoices';
+import { networkDetail } from './network-display';
 import { zoomWindow } from './timeline-view';
 
 interface ChartProps {
+  activeInterfaces?: string[];
   sceneLabels?: SceneLabel[];
   baselineLabels?: SceneLabel[];
   comparing?: boolean;
@@ -47,7 +50,7 @@ interface ChartProps {
 export function Chart({
   points, fpsThreshold, metrics: available, labels, selection, onSelect, onView, onResetView, extentMs,
   onEditLabel, sceneLabels = [], baselineLabels = [], comparing = false, baseline = [], status,
-  initialFilter, onDisplayChange, viewRange, collectionEvents = [], eventsTruncated = false,
+  initialFilter, onDisplayChange, viewRange, collectionEvents = [], eventsTruncated = false, activeInterfaces = [],
 }: ChartProps) {
  const [usedRange,setUsedRange]=useState(()=>preference('chart-range-used',false));
  const gesture='拖动选择统计区间 · Ctrl + 滚轮缩放 · 双击时间轴还原';
@@ -132,14 +135,23 @@ export function Chart({
  },[points,metrics.join('|'),labels,selection,baseline,bounds,enlarged?.key,fpsThreshold,collectionEvents,sceneLabels,comparing,cell]);
 
  const range={from_ms:bounds.min*1000,to_ms:bounds.max*1000};
+ const primary = available.filter(id => !networkDetail(id));
+ const choice = (id: string) => (
+   <label key={id}>
+     <input type="checkbox" checked={shown.includes(id)} onChange={event => {
+       const checked = event.target.checked;
+       const key = networkDetail(id) ? 'network' : 'hidden';
+       const list = filter[key] ?? [];
+       setFilter({...filter, [key]: checked === (key === 'network') ? [...list,id] : list.filter(x => x !== id)});
+     }} />
+     {labels[id] ?? id}
+   </label>
+ );
  return <>
    <div className="chart-display-tools">
-     <FloatingPanel label="显示指标" trigger={<>显示指标 · {shown.length}/{available.length}</>} className="metric-popover">
-       {available.map(id=><label key={id}>
-         <input type="checkbox" checked={shown.includes(id)}
-           onChange={e=>setFilter({...filter,hidden:e.target.checked?filter.hidden.filter(x=>x!==id):[...filter.hidden,id]})}/>
-         {labels[id]??id}
-       </label>)}
+     <FloatingPanel label="显示指标" trigger={<>显示指标 · {shown.length}{primary.length===available.length ? `/${available.length}` : ' 项'}</>} className="metric-popover">
+       {primary.map(choice)}
+       <NetworkChoices available={available} shown={shown} active={activeInterfaces} choice={choice} />
        <button type="button" onClick={()=>{setFilter({hidden:[],order:[]});setFocusKey(null);}}>恢复默认曲线</button>
      </FloatingPanel>
      <FloatingPanel label="图表顺序 / 放大" trigger="图表顺序 / 放大" triggerTitle={gesture} className="metric-popover">
@@ -163,7 +175,7 @@ export function Chart({
    <LabelTrack title={comparing?'B · Label':'Label'} items={sceneLabels} range={range}
      onEdit={onEditLabel} onSelect={onSelect}/>
    <CollectionTrack events={collectionEvents} range={range} labels={labels} onSelect={onSelect} truncated={eventsTruncated}/>
-   {!metrics.length?<div className="empty-chart">{available.length?'请选择需要查看的曲线。':'暂无有效数据'}</div>:<div className="curve-container">
+   {!metrics.length?<div className="empty-chart">{!available.length?'暂无有效数据':primary.length?'请选择需要查看的曲线。':'暂无可汇总的网络读数，请在“显示指标 → 网络明细”中选择接口。'}</div>:<div className="curve-container">
      <div ref={element} onDoubleClick={event=>{
        const y=event.clientY-event.currentTarget.getBoundingClientRect().top;
        if(y%cell>=cell-22)onResetView?.();

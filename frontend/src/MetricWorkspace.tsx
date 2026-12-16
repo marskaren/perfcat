@@ -16,6 +16,7 @@ const Chart = lazy(() => import('./Chart').then(module => ({ default: module.Cha
 export const outsideComparisonRange = '该时段没有 B 侧数据，请在 B 的有效区间内拖选。';
 
 interface MetricWorkspaceProps {
+  activeInterfaces?: string[];
   viewport?: { current: { view?: TimeRange; follow: boolean; record?: string } };
   currentLabel?: Marker;
   savedLabels?: Marker[];
@@ -51,7 +52,7 @@ function projectPoints(timeline: Timeline | undefined, side?: TimeRange, fallbac
 export function MetricWorkspace({
   viewport, core, recordId, durationMs, origin = '0', fpsThreshold, metrics, labels, live, points,
   selection, onSelection, onError, compare, status, onEditLabel, metadataRevision, currentLabel,
-  savedLabels = [], initialFilter, onVisibleMetricsChange,
+  savedLabels = [], initialFilter, onVisibleMetricsChange, activeInterfaces,
 }: MetricWorkspaceProps) {
   const b = (compare && selection) || { from_ms: 0, to_ms: durationMs };
   const a = compare?.range ?? { from_ms: 0, to_ms: compare?.durationMs ?? 0 };
@@ -136,6 +137,7 @@ export function MetricWorkspace({
       <div className="chart-scroller">
         <Suspense fallback={<div className="empty-chart">正在加载图表…</div>}>
           <Chart
+            activeInterfaces={activeInterfaces}
             sceneLabels={bLabels} baselineLabels={aLabels} comparing={!!compare} onEditLabel={onEditLabel}
             status={typeof status === 'function' ? status(timeline ?? null) : status}
             fpsThreshold={fpsThreshold} initialFilter={initialFilter} onDisplayChange={onDisplay} points={chartPoints} metrics={metrics}

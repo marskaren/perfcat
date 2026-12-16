@@ -14,7 +14,7 @@ json compare(const json&left,const json&right,const json&options){
             // Adapter component IDs identify semantics, never prove physical
             // equivalence between different devices or legacy free-text IDs.
             metric["semantics"]="component:"+id;
-            metric["measurement_scope"]=parent=="cpu_frequency"?"physical_cpu_core":parent=="system_network"?"physical_network_interface":"battery_sensor";
+            metric["measurement_scope"]=parent=="cpu_frequency"?"physical_cpu_core":network_rate(id)?"device_network_uplinks":parent=="system_network"?"physical_network_interface":"battery_sensor";
         }
     }
     auto result=compare_records(a,b,options);

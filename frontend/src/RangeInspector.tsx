@@ -1,4 +1,5 @@
 import { MicroBadge } from './ui/controls';
+import { networkDetail, networkTotals } from './network-display';
 import { useState } from 'react';
 import type { Summary } from './protocol';
 import { rangeText, statisticLabels } from './workspace-model';
@@ -34,6 +35,7 @@ export function RangeInspector({
   summary,
   pending,
   live = false,
+  networkSelection = [],
   stale = false,
   resultRange,
   range,
@@ -46,6 +48,7 @@ export function RangeInspector({
   summary: Summary | null;
   pending: boolean;
   live?: boolean;
+  networkSelection?: string[];
   stale?: boolean;
   resultRange?: TimeRange;
   range: TimeRange | undefined;
@@ -57,7 +60,10 @@ export function RangeInspector({
 }) {
   const [expanded, setExpanded] = useState(false);
   const groups = Object.entries(summary?.metrics ?? {}).flatMap(([id, m]) => {
-    if (!live && m.parent_metric_id) return [];
+    if (networkDetail(id) && !networkSelection.includes(id)) return [];
+    if (id === 'system_network' && networkTotals.some(key => summary?.metrics[key]?.count)) return [];
+    if (!live && m.parent_metric_id && !networkTotals.includes(id)) return [];
+    if (networkTotals.includes(id) && !m.count) return [];
     const countedFrame = frameCounts.has(id);
     const unavailableCount = countedFrame && m.count === 0;
     const fields = statisticFields.filter(([key]) =>

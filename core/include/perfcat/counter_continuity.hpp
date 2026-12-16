@@ -1,5 +1,6 @@
 #pragma once
 #include "observations.hpp"
+#include "network_rates.hpp"
 
 namespace perfcat {
 // Reconstructable from persisted raw v2/v3 field bounds and counters. Host
@@ -30,11 +31,13 @@ inline CounterAnchor counter_anchor(const json&raw,const std::string&id){
   if(system){identity.push_back(fields.at("4").at("value"));for(const auto&n:fields.at("2").at("ticks"))a.counters.push_back(std::stoull(n.get<std::string>()));}
   if(network){
    std::map<std::string,json>interfaces;for(const auto&v:f.at("interfaces"))interfaces.emplace(v.at("name").get<std::string>(),v);
+   const auto* rate=network_rate(id);
    for(const auto&[name,v]:interfaces){
-    if(id=="system_network"||id=="system_network."+name+".rx"||id=="system_network."+name+".tx"){
+    if(rate ? rate->includes(network_link(name,v.value("class",0))) :
+       id=="system_network"||id=="system_network."+name+".rx"||id=="system_network."+name+".tx"){
      identity.push_back(name);identity.push_back(v.at("class"));
-     if(!id.ends_with(".tx"))a.counters.push_back(number(v,"rx_bytes"));
-     if(!id.ends_with(".rx"))a.counters.push_back(number(v,"tx_bytes"));
+     if(rate ? rate->download : !id.ends_with(".tx"))a.counters.push_back(number(v,"rx_bytes"));
+     if(rate ? !rate->download : !id.ends_with(".rx"))a.counters.push_back(number(v,"tx_bytes"));
     }
    }
   }

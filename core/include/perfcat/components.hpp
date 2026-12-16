@@ -1,6 +1,7 @@
 #pragma once
 #include "common.hpp"
 #include "frame_metrics.hpp"
+#include "network_rates.hpp"
 #include <set>
 namespace perfcat {
 inline std::string component_parent(const std::string&id){auto dot=id.find('.');return dot==std::string::npos?"":id.substr(0,dot);}
@@ -9,7 +10,9 @@ inline json expanded_metrics(const json&metrics){
  for(auto it=metrics.begin();it!=metrics.end();++it){
   if(it.key()!="battery"&&it.key()!="cpu_frequency"&&it.key()!="system_network"&&it.key()!="thermal")continue;
   const auto&group=it.value();if(!group.contains("details")||!group["details"].is_array())continue;
-  for(auto detail:group["details"]){
+  auto& details=result[it.key()]["details"];
+  if(it.key()=="system_network")append_network_rates(details);
+  for(auto detail:details){
    auto id=detail.value("id","");
    // Older archives did not have IDs. Their labels remain stable within that
    // record; namespace them explicitly so they cannot alias a new adapter ID.

@@ -24,7 +24,7 @@ import { EvidenceDock } from './EvidenceDock';
 import { FloatingPanel } from './FloatingPanel';
 import { LabelEditor } from './LabelTrack';
 import type { SceneLabel } from './labels';
-import { preference, savePreference, rangeText } from './workspace-model';
+import { preference, savePreference, rangeText, displayedMetrics } from './workspace-model';
 import type { ChartFilter, TimeRange } from './workspace-model';
 import { ImportRecordForm } from './HistoryActions';
 import type { AuxJob } from './HistoryActions';
@@ -537,7 +537,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
   const liveLabels = componentLabels(liveMetrics, componentLabels(live.summary?.metrics ?? {}, names));
   const historyIds = activeDetail ? summaryIds(activeDetail.summary) : [];
   const historyLabels = activeDetail ? componentLabels(activeDetail.summary.metrics, names) : names;
-  const liveSeries = useLiveSeries(
+  const {series: liveSeries, active: liveInterfaces} = useLiveSeries(
     running && !starting ? s?.session?.id : undefined, capturedLive, liveMetrics, live.summary,
   );
   const liveDisplay = showingLive && chartDisplay?.recordId === recordId ? chartDisplay : undefined;
@@ -662,7 +662,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
     hasInspectorData && !preparing && page !== 'diagnostics' &&
     (inspectorPrefs[page] ?? (!compact && (page !== 'compare' || compareViewTab === 'chart')));
   const liveReadouts = showingLive && s?.lifecycle === 'recording' && !inspectorOpen
-    ? (liveDisplay?.ids ?? liveSeries)
+    ? (liveDisplay?.ids ?? displayedMetrics(liveSeries))
         .flatMap(id => {
           const m = liveMetrics[id];
           if (!validReading(m)) return [];
@@ -1551,6 +1551,8 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
                 recordId={recordId}
                 durationMs={recordDuration}
                 metrics={workingMetrics}
+                activeInterfaces={showingLive ? liveInterfaces : workingMetrics.filter(id =>
+                  (activeDetail?.summary.metrics[id]?.max ?? 0) > 0)}
                 labels={workingLabels}
                 live={showingLive}
                 selection={activeAppliedRange}
@@ -1595,6 +1597,7 @@ export function App({ core = bridge }: { core?: CoreBridge }) {
         <RangeInspector
           title={page === 'compare' ? 'B · 区间统计' : '区间统计'}
           live={showingLive}
+          networkSelection={liveDisplay?.filter.network}
           onCollapse={() => setPageInspectorOpen(false)}
           onCancel={comparing ? undefined : analysis.cancel}
           emptyMessage={comparing ? comparisonSummary.error ?? compareState.slots.b?.rangeError ?? '正在读取 B 记录…' : undefined}
