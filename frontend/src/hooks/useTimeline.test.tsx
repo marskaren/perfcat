@@ -20,7 +20,7 @@ function mockCore(delay = 450) {
   const cancelled: string[] = [];
   let active = 0, peak = 0;
   const reply = vi.fn(({ query_id, metric_ids, from_ms, to_ms }: Query) => ({
-    query_id, actual_range: { from_ms, to_ms }, gaps: [query_id],
+    query_id, actual_range: { from_ms, to_ms }, gaps: [query_id], labels: [{ id: 'old' }],
     series: Object.fromEntries(metric_ids.map(id => [id, [[to_ms / 1000, 1]]])),
   }));
   vi.spyOn(core, 'command').mockImplementation(async (name, payload) => {
@@ -158,6 +158,36 @@ it.each([
   await advance(5000);
   expect(queries.map(q => q.to_ms)).toEqual('metrics' in change ? [10000, 12000] : [10000, 12000, 12000]);
   expect(result.current?.actual_range).toEqual(range(12000));
+});
+
+it('keeps measured curves during a live label update without reusing old label metadata', async () => {
+  const { core, queries } = mockCore();
+  const props = { core, recordId: 'r', metrics: ['fps'], range: range(10000), refresh: '10', metadataRevision: '1' };
+  const { result, rerender } = renderHook(useTimeline, { initialProps: props });
+  await advance(630);
+  const series = result.current!.series;
+  expect(result.current?.labels).toHaveLength(1);
+  rerender({ ...props, metadataRevision: '2', range: range(11000), refresh: '11' });
+  await advance(400);
+  expect(result.current?.series).toBe(series);
+  expect(result.current?.labels).toBeUndefined();
+  await advance(230);
+  expect(queries).toHaveLength(2);
+  expect(result.current?.series.fps).toEqual([[11, 1]]);
+});
+
+it('preserves only overlapping live metrics while the replacement is pending', async () => {
+  const { core } = mockCore();
+  const props = { core, recordId: 'r', metrics: ['fps', 'app_cpu'], range: range(10000), refresh: '10' };
+  const { result, rerender } = renderHook(useTimeline, { initialProps: props });
+  await advance(630);
+  rerender({ ...props, metrics: ['app_cpu', 'app_rss'], range: range(11000), refresh: '11' });
+  await advance(400);
+  expect(result.current?.series).toEqual({ app_cpu: [[10, 1]] });
+  await advance(230);
+  expect(result.current?.series).toEqual({ app_cpu: [[11, 1]], app_rss: [[11, 1]] });
+  rerender({ ...props, recordId: 'other' });
+  expect(result.current).toBeUndefined();
 });
 
 it('reports a failed round once and still runs the pending refresh', async () => {

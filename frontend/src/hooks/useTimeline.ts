@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { errorText, type CoreBridge } from '../bridge';
 import type { Timeline, TimeRange } from '../workspace-model';
 
@@ -20,14 +20,16 @@ interface TimelineRequest {
 export function useTimeline({
   core, recordId, range, metrics, scope, viewKey, refresh, metadataRevision, overview, onError,
 }: TimelineRequest) {
-  const [result, setResult] = useState<{ core: CoreBridge; source: string; data: Timeline }>();
+  const [result, setResult] = useState<{
+    core: CoreBridge; source: string; metricKey: string; metadataRevision?: string; data: Timeline;
+  }>();
   const queue = useRef<{ running: boolean; next?: () => void }>({ running: false });
   const schedule = useRef<((nextRange: TimeRange) => void) | null>(null);
   const latestError = useRef(onError);
   latestError.current = onError;
   const live = refresh !== undefined;
-  // A new data source also invalidates the last completed projection.
-  const source = JSON.stringify([recordId, scope, metrics, metadataRevision, overview, live]);
+  const source = JSON.stringify([recordId, scope, overview, live]);
+  const metricKey = JSON.stringify(metrics);
   const enabled = !!recordId && !!range && range.to_ms > range.from_ms;
   useEffect(() => {
     if (!enabled) return;
@@ -66,7 +68,7 @@ export function useTimeline({
             gaps: [...(combined.gaps ?? []), ...(data.gaps ?? [])],
           } : data;
         }
-        if (combined) setResult({ core, source, data: combined });
+        if (combined) setResult({ core, source, metricKey, metadataRevision, data: combined });
       } catch (error) {
         if (alive) latestError.current?.(errorText(error));
       } finally {
@@ -89,7 +91,8 @@ export function useTimeline({
       clearTimeout(timer);
       if (pending) void core.command('cancel_query', { query_id: pending }).catch(() => {});
     };
-  }, [core, source, viewKey, enabled, live ? undefined : range?.from_ms, live ? undefined : range?.to_ms]);
+  }, [core, source, metricKey, metadataRevision, viewKey, enabled,
+      live ? undefined : range?.from_ms, live ? undefined : range?.to_ms]);
 
   // A clock tick updates the next window without invalidating the current
   // projection. Sub-second snapshots alone must not trigger another query.
@@ -97,5 +100,18 @@ export function useTimeline({
     if (refresh !== undefined && range) schedule.current?.(range);
   }, [refresh]);
 
-  return enabled && result?.core === core && result.source === source ? result.data : undefined;
+  return useMemo(() => {
+    if (!enabled || result?.core !== core || result.source !== source) return undefined;
+    const sameMetrics = result.metricKey === metricKey;
+    const sameMetadata = result.metadataRevision === metadataRevision;
+    if (sameMetrics && sameMetadata) return result.data;
+    if (!live) return undefined;
+    // New labels and filter changes require a fresh query. Keep measured
+    // points for the remaining curves until that query finishes.
+    const { data } = result;
+    const series = sameMetrics ? data.series : Object.fromEntries(
+      metrics.filter(id => Object.hasOwn(data.series, id)).map(id => [id, data.series[id]]),
+    );
+    return { ...data, series, labels: sameMetadata ? data.labels : undefined };
+  }, [enabled, core, result, source, live, metricKey, metadataRevision]);
 }
